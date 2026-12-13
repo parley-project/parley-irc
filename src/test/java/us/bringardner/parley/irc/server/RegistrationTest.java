@@ -250,14 +250,15 @@ class RegistrationTest extends ServerTestBase {
 
 		// the address is banned now: even the right password isn't let in
 		TestClient banned = connect(s);
-		banned.send("PASS s3cret");
-		banned.send("NICK tony");
-		banned.send("USER tb 0 * :Tony");
 		List<IrcMessage> got = new java.util.ArrayList<IrcMessage>();
 		try {
+			banned.send("PASS s3cret");
+			banned.send("NICK tony");
+			banned.send("USER tb 0 * :Tony");
 			got = banned.readUntil(m -> m.is("001"));
 		} catch (IOException e) {
-			// closed without a welcome
+			// closed without a welcome: the server may close the banned connection before the
+			// client has written all three lines ("Broken pipe"), which is the expected result
 		}
 		assertFalse(got.stream().anyMatch(m -> m.is("001")), got.toString());
 	}
