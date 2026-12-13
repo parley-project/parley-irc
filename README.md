@@ -14,13 +14,14 @@ It is being built in stages, newest RFCs first:
 **Status:** the shared protocol package (stage 0), the server's registration (stage 1, step a),
 channels and messages (step b), and the query commands (step c, first part: AWAY, ISON, USERHOST,
 WHO, WHOIS, WHOWAS, VERSION, TIME, ADMIN, INFO, STATS and WALLOPS) and the operator commands OPER
-and KILL, the service commands (SERVICE, SQUERY and SERVLIST) and messages to server and host masks.
-The client and TLS come next.
+and KILL, the service commands (SERVICE, SQUERY and SERVLIST) and messages to server and host masks, and the client (step d): the `IrcClient` library and the
+terminal client `pirc`. TLS and the server's `main` come next.
 
 | Package | What it holds |
 |---|---|
 | `us.bringardner.parley.irc.protocol` | Messages and prefixes, numeric replies, the line decoder, case mapping, wildcard masks, name syntax |
 | `us.bringardner.parley.irc.server` | The server: the node, its servers, client sessions, users and channels |
+| `us.bringardner.parley.irc.client` | The client: `IrcClient` and its `IrcListener`, and the terminal client `Pirc` |
 
 ## The protocol package
 
@@ -146,6 +147,45 @@ acts as if it doesn't exist; a private one is listed by LIST as `Prv` with no to
 of a NAMES with no parameter. Invisible users (`+i`) show in NAMES only to people on the same
 channel. A user's NICK and QUIT go to everyone on their channels, once each; a connection that
 ends without QUIT sends QUIT with the reason (a ping timeout, for example).
+
+## The client
+
+`IrcClient` is built on parley-net's `NioClient` (one reactor thread reads; writes can come from any
+thread). Set the host, nickname and (for TLS) `setSecure(true)`, add an `IrcListener`, and call
+`connect()`, which returns once the server has registered the client.
+
+```java
+try (IrcClient irc = new IrcClient()) {
+    irc.setHost("irc.example.net");
+    irc.setNick("tony");
+    irc.addListener(new IrcListener() {
+        public void onPrivmsg(Prefix from, String target, String text) {
+            System.out.println(from.getNickname()+": "+text);
+        }
+    });
+    irc.connect();
+    irc.join("#talk");
+    irc.privmsg("#talk", "hello");
+}
+```
+
+- It answers PING, and a nickname in use while registering is replaced by the next of
+  `setAlternateNicks(...)`, then by the nickname with `_` added (three times).
+- It knows its nickname, and the channels it is on with their topics and members (`getMembers`,
+  `getMemberPrefixes`, `getTopic`), following JOIN, PART, KICK, QUIT, NICK, TOPIC, NAMES and MODE.
+- `privmsg` and `notice` split text at line breaks and cut a long line into messages of at most
+  400 bytes, never inside a character; `action` sends a CTCP ACTION.
+- Listener methods are called one at a time on the connection's thread: don't block in one.
+
+`pirc` is the terminal client:
+
+```
+pirc [-s] [-p port] [-n nick] [-u user] [-r realname] [-w password] [-j #chan,#chan] [--no-verify] host
+```
+
+Text goes to the current target (the last channel joined, or `/query nick`); commands start with
+`/`: `/join /part /msg /me /notice /nick /query /topic /names /list /who /whois /away /invite
+/kick /mode /oper /quit /raw /help`; any other command is sent to the server as it is.
 
 ## Building
 

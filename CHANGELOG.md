@@ -59,3 +59,7 @@
   Operators may send PRIVMSG and NOTICE to `$servermask` and `#hostmask` targets (481 for others, 413
   and 414 for a mask without a top level domain or with a wildcard in it); a `#` target is a host
   mask only for an operator when it has a '.' and no channel has the name.
+- **The client, stage 1 step (d)** (`IrcClient`, `IrcListener`, `Pirc`; decisions D52 to D54): a
+  client library on `NioClient` with event callbacks, PING answers, nickname fallback while
+  registering, and the channels, topics and members it is on; TLS from the first byte with a host
+  name check (`setSecure`, `setVerifyHostname`). `pirc` is a line oriented terminal client on it.
