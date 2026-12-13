@@ -284,6 +284,21 @@ public class IrcChannel {
 		return true;
 	}
 
+	/** @return true if the list b, e or I holds the mask (as it is set, ignoring case as the node does) */
+	synchronized boolean hasMask(char mode, String mask) {
+		for (String b : list(mode)) {
+			if( node.getCaseMapping().equals(b, mask) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** @return true if the list b, e or I can take no more masks */
+	synchronized boolean isListFull(char mode) {
+		return list(mode).size() >= MAX_BANS;
+	}
+
 	/** @return the mask removed (as it was set), or null */
 	synchronized String removeMask(char mode, String mask) {
 		List<String> l = list(mode);

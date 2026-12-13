@@ -135,4 +135,27 @@ class Stage2ListsTest extends ServerTestBase {
 		assertTrue(five.toString().contains("CHANMODES=beI,k,l,imnpst"), five.toString());
 		alice.close();
 	}
+
+	/** A full list answers 478 for the mask that doesn't fit, and a mask already there is not an error */
+	@Test
+	void aFullListSays478() throws IOException {
+		IrcServer s = start(nodeSettings());
+		TestClient alice = register(s, "alice");
+		join(alice, "#p");
+		for (char mode : new char[] { 'b', 'e', 'I' }) {
+			for (int i = 0; i < IrcChannel.MAX_BANS; i++) {
+				alice.send("MODE #p +"+mode+" n"+i);
+				alice.readCommand("MODE");
+			}
+			alice.send("MODE #p +"+mode+" one.too.many");
+			IrcMessage full = alice.readCommand("478");
+			assertEquals(List.of("alice", "#p", String.valueOf(mode), "Channel list is full"), full.getParams());
+			// one already on the list is not "full" and not a change
+			alice.send("MODE #p +"+mode+" n0");
+			alice.send("PING sync");
+			List<IrcMessage> got = alice.readUntil(m -> m.is("PONG"));
+			assertFalse(has(got, "478"));
+			assertFalse(has(got, "MODE"));
+		}
+	}
 }

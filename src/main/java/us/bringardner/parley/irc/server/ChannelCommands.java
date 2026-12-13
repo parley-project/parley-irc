@@ -373,6 +373,13 @@ class ChannelCommands {
 			case 'I': {
 				String mask = IrcChannel.normalizeMask(arg);
 				if( adding ) {
+					if( ch.hasMask(c, mask) ) {
+						return null;
+					}
+					if( ch.isListFull(c) ) {
+						numeric(Numeric.ERR_BANLISTFULL, ch.getName(), String.valueOf(c), "Channel list is full");
+						return null;
+					}
 					return ch.addMask(c, mask) ? mask : null;
 				}
 				return ch.removeMask(c, mask);
