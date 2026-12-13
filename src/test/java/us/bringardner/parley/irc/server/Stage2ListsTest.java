@@ -132,7 +132,7 @@ class Stage2ListsTest extends ServerTestBase {
 		alice.send("USER alice 0 * :alice");
 		List<IrcMessage> got = alice.readUntil(m -> m.is("005") && m.toString().contains("CHANMODES"));
 		IrcMessage five = got.get(got.size()-1);
-		assertTrue(five.toString().contains("CHANMODES=beI,k,l,imnpst"), five.toString());
+		assertTrue(five.toString().contains("CHANMODES=beI,k,l,aimnpqst"), five.toString());
 		alice.close();
 	}
 

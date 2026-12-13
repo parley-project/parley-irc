@@ -189,7 +189,7 @@ class ChannelCommands {
 					ch.setCreator(u);
 				}
 				u.joined(ch);
-				ch.send(IrcMessage.of(u.getPrefix(), "JOIN", Collections.singletonList(ch.getName())), null);
+				ch.announce(u, null, "JOIN", Collections.singletonList(ch.getName()));
 				if( ch.getTopic() != null ) {
 					numeric(Numeric.RPL_TOPIC, ch.getName(), ch.getTopic());
 				}
@@ -233,7 +233,7 @@ class ChannelCommands {
 				return;
 			}
 			List<String> params = reason == null ? Collections.singletonList(ch.getName()) : Arrays.asList(ch.getName(), reason);
-			ch.send(IrcMessage.of(u.getPrefix(), "PART", params), null);
+			ch.announce(u, null, "PART", params);
 			removeMember(ch, u);
 		}
 	}
@@ -307,12 +307,29 @@ class ChannelCommands {
 					}
 					continue;
 				}
-				if( "beiIklmnopstv".indexOf(c) < 0 ) {
+				boolean anonymousHere = ch.isSafe() || ch.getName().charAt(0) == '&';
+				if( c == 'q' || (c == 'a' && !anonymousHere) ) {
+					// q is for servers only (RFC 2811 4.2.5); a is only for & and ! channels (4.2.1)
 					numeric(Numeric.ERR_UNKNOWNMODE, String.valueOf(c), "is unknown mode char to me for "+ch.getName());
 					continue;
 				}
-				if( !op ) {
+				if( c == 'a' && ch.isSafe() ) {
+					// RFC 2811 section 4.2.1: only the channel creator sets it, and it is never cleared
+					IrcChannel.Member me = ch.member(u);
+					if( me == null || !me.creator ) {
+						numeric(Numeric.ERR_CHANOPRIVSNEEDED, ch.getName(), "Only the channel creator can set the anonymous mode");
+						continue;
+					}
+					if( !adding ) {
+						numeric(Numeric.ERR_CHANOPRIVSNEEDED, ch.getName(), "The anonymous mode of a safe channel can't be cleared");
+						continue;
+					}
+				} else if( "abeiIklmnopstv".indexOf(c) >= 0 && !op ) {
 					refused = true;
+					continue;
+				}
+				if( "abeiIklmnopstv".indexOf(c) < 0 ) {
+					numeric(Numeric.ERR_UNKNOWNMODE, String.valueOf(c), "is unknown mode char to me for "+ch.getName());
 					continue;
 				}
 				if( takesArg ) {
@@ -347,7 +364,7 @@ class ChannelCommands {
 			params.add(ch.getName());
 			params.add(changes.toString());
 			params.addAll(changeParams);
-			ch.send(IrcMessage.of(u.getPrefix(), "MODE", params), null);
+			ch.sendFrom(u, "MODE", params, null);
 		}
 	}
 
@@ -501,7 +518,7 @@ class ChannelCommands {
 			}
 			String topic = msg.getParam(1);
 			ch.setTopic(topic, u.getNickname());
-			ch.send(IrcMessage.of(u.getPrefix(), "TOPIC", Arrays.asList(ch.getName(), topic)), null);
+			ch.sendFrom(u, "TOPIC", Arrays.asList(ch.getName(), topic), null);
 		}
 	}
 
@@ -524,7 +541,8 @@ class ChannelCommands {
 					}
 					sendNames(ch);
 					for (IrcUser m : ch.getMembers()) {
-						if( member || !m.isInvisible() ) {
+						// (a member the channel hides is on a channel: not one of the "*" list's users with none)
+						if( (member || !m.isInvisible()) || ch.hides(u, m) ) {
 							shown.add(m);
 						}
 					}
@@ -554,7 +572,7 @@ class ChannelCommands {
 	// 353 lines for a channel, the channel's lock held; RFC 2812: "@" secret, "*" private, "=" public
 	private void sendNames(IrcChannel ch) {
 		String type = ch.isSecret() ? "@" : ch.isPrivate() ? "*" : "=";
-		sendNameLines(type, ch.getName(), ch.names(ch.isMember(me())));
+		sendNameLines(type, ch.getName(), ch.names(ch.isMember(me()), me()));
 	}
 
 	private void sendNameLines(String type, String channel, List<String> names) {
@@ -689,7 +707,7 @@ class ChannelCommands {
 					numeric(Numeric.ERR_USERNOTINCHANNEL, nick, ch.getName(), "They aren't on that channel");
 					continue;
 				}
-				ch.send(IrcMessage.of(u.getPrefix(), "KICK", Arrays.asList(ch.getName(), target.getNickname(), comment)), null);
+				ch.announce(u, target, "KICK", Arrays.asList(ch.getName(), target.getNickname(), comment));
 				removeMember(ch, target);
 			}
 		}
@@ -742,7 +760,7 @@ class ChannelCommands {
 						}
 						continue;
 					}
-					ch.send(IrcMessage.of(u.getPrefix(), cmd, Arrays.asList(ch.getName(), text)), u);
+					ch.sendFrom(u, cmd, Arrays.asList(ch.getName(), text), u);
 				}
 			} else {
 				IrcUser to = node.findUser(target);
@@ -816,6 +834,10 @@ class ChannelCommands {
 	private static Set<IrcUser> neighbours(IrcUser u) {
 		Set<IrcUser> ret = new LinkedHashSet<IrcUser>();
 		for (IrcChannel ch : u.getChannels()) {
+			if( ch.isAnonymous() || ch.isQuiet() ) {
+				// a nickname change would show who is behind the mask (RFC 2811 sections 4.2.1 and 4.2.5)
+				continue;
+			}
 			ret.addAll(ch.getMembers());
 		}
 		ret.remove(u);
@@ -838,9 +860,14 @@ class ChannelCommands {
 				if( !ch.isMember(u) ) {
 					continue;
 				}
-				for (IrcUser m : ch.getMembers()) {
-					if( m != u ) {
-						others.add(m);
+				if( ch.isAnonymous() ) {
+					// RFC 2811 section 4.2.1: a PART from "anonymous", never a QUIT
+					ch.sendFrom(u, "PART", Collections.singletonList(ch.getName()), u);
+				} else if( !ch.isQuiet() ) {
+					for (IrcUser m : ch.getMembers()) {
+						if( m != u ) {
+							others.add(m);
+						}
 					}
 				}
 				boolean last = ch.remove(u);

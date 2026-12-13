@@ -38,7 +38,7 @@ import us.bringardner.parley.irc.protocol.Masks;
 
 /**
  * A channel of stage 1 (RFC 2811 section 2): '#' (network-wide) or '&amp;' (this server's),
- * with the modes biklmnopstv (RFC 2811 section 4).
+ * with the modes abeiIklmnopqstv (RFC 2811 section 4).
  * <p>
  * Every method that reads or changes the channel's state holds the channel's lock, and messages to
  * the members are queued ({@link ClientSession#send(IrcMessage)}) while it is held, so every
@@ -51,7 +51,7 @@ import us.bringardner.parley.irc.protocol.Masks;
 public class IrcChannel {
 
 	/** The modes that are flags, with no parameter */
-	public static final String FLAG_MODES = "imnpst";
+	public static final String FLAG_MODES = "aimnpqst";
 	/** The most masks each of a channel's lists (bans, exceptions, invitations) holds */
 	public static final int MAX_BANS = 100;
 	/** The modes that hold a list of masks (RFC 2811 sections 4.3.1 to 4.3.3): ban, exception, invitation */
@@ -69,6 +69,10 @@ public class IrcChannel {
 			return op ? "@" : voice ? "+" : "";
 		}
 	}
+
+	/** The origin of what a member sends to an anonymous channel (RFC 2811 section 4.2.1) */
+	static final us.bringardner.parley.irc.protocol.Prefix ANONYMOUS =
+			us.bringardner.parley.irc.protocol.Prefix.user("anonymous", "anonymous", "anonymous.");
 
 	private final IrcNode node;
 	private final String name;
@@ -184,9 +188,12 @@ public class IrcChannel {
 	}
 
 	/** @return the members as NAMES shows them ("@nick", "+nick", "nick"); invisible users only if asked for */
-	synchronized List<String> names(boolean includeInvisible) {
+	synchronized List<String> names(boolean includeInvisible, IrcUser viewer) {
 		List<String> ret = new ArrayList<String>();
 		for (Map.Entry<IrcUser, Member> e : members.entrySet()) {
+			if( hides(viewer, e.getKey()) ) {
+				continue;
+			}
 			if( includeInvisible || !e.getKey().isInvisible() ) {
 				ret.add(e.getValue().prefix()+e.getKey().getNickname());
 			}
@@ -207,6 +214,55 @@ public class IrcChannel {
 		members.remove(u);
 		invited.remove(u);
 		return members.isEmpty();
+	}
+
+	/** @return true for an anonymous channel (mode a, RFC 2811 section 4.2.1) */
+	public synchronized boolean isAnonymous() {
+		return flags.contains('a');
+	}
+
+	/** @return true for a quiet channel (mode q, RFC 2811 section 4.2.5): the channel seems to hold only the user */
+	public synchronized boolean isQuiet() {
+		return flags.contains('q');
+	}
+
+	/**
+	 * @return true if NAMES, WHO and WHOIS must not show this member to the viewer: on an
+	 *         anonymous or a quiet channel nobody sees anybody but themselves
+	 */
+	public synchronized boolean hides(IrcUser viewer, IrcUser member) {
+		return member != viewer && (isAnonymous() || isQuiet());
+	}
+
+	/**
+	 * Queue a message from a member for the members but one (null: all). On an anonymous channel
+	 * the origin is "anonymous!anonymous@anonymous." for everyone but the member (RFC 2811
+	 * section 4.2.1).
+	 */
+	synchronized void sendFrom(IrcUser from, String command, List<String> params, IrcUser except) {
+		IrcMessage real = IrcMessage.of(from.getPrefix(), command, params);
+		IrcMessage masked = isAnonymous() ? IrcMessage.of(ANONYMOUS, command, params) : real;
+		for (IrcUser u : members.keySet()) {
+			if( u != except ) {
+				u.getSession().send(u == from ? real : masked);
+			}
+		}
+	}
+
+	/**
+	 * Tell the members what a member did to the channel list (JOIN, PART, KICK): on a quiet
+	 * channel only the member, and whom it affects, are told (RFC 2811 section 4.2.5).
+	 */
+	synchronized void announce(IrcUser from, IrcUser also, String command, List<String> params) {
+		if( !isQuiet() ) {
+			sendFrom(from, command, params, null);
+			return;
+		}
+		IrcMessage real = IrcMessage.of(from.getPrefix(), command, params);
+		from.getSession().send(real);
+		if( also != null && also != from ) {
+			also.getSession().send(real);
+		}
 	}
 
 	/** Queue a message for every member but one (null: all) */

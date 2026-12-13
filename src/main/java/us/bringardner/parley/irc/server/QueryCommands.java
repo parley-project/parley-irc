@@ -172,7 +172,7 @@ class QueryCommands {
 			if( !(channel.isSecret() && !channel.isMember(u)) ) {
 				boolean member = channel.isMember(u);
 				for (IrcUser m : channel.getMembers()) {
-					if( (m.isInvisible() && !member && m != u) || (operatorsOnly && !m.isOperator()) ) {
+					if( (m.isInvisible() && !member && m != u) || (operatorsOnly && !m.isOperator()) || channel.hides(u, m) ) {
 						continue;
 					}
 					whoReply(channel, m);
@@ -208,7 +208,7 @@ class QueryCommands {
 		IrcChannel shown = asked;
 		if( shown == null ) {
 			for (IrcChannel ch : other.getChannels()) {
-				if( !(ch.isSecret() || ch.isPrivate()) || ch.isMember(u) ) {
+				if( (!(ch.isSecret() || ch.isPrivate()) || ch.isMember(u)) && !ch.hides(u, other) ) {
 					shown = ch;
 					break;
 				}
@@ -275,7 +275,7 @@ class QueryCommands {
 		// The channels the asker may know of: not secret or private ones it isn't on
 		List<String> channels = new ArrayList<String>();
 		for (IrcChannel ch : other.getChannels()) {
-			if( (ch.isSecret() || ch.isPrivate()) && !ch.isMember(u) ) {
+			if( ((ch.isSecret() || ch.isPrivate()) && !ch.isMember(u)) || ch.hides(u, other) ) {
 				continue;
 			}
 			IrcChannel.Member m = ch.member(other);

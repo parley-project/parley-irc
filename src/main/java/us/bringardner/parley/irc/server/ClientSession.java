@@ -382,7 +382,7 @@ public class ClientSession implements INioHandler {
 			return;
 		}
 		String n = msg.getParam(0);
-		if( !IrcSyntax.isNickname(n, node.getNickLength()) ) {
+		if( !IrcSyntax.isNickname(n, node.getNickLength()) || n.equalsIgnoreCase("anonymous") ) {
 			numeric(Numeric.ERR_ERRONEUSNICKNAME, n, "Erroneous nickname");
 			return;
 		}
@@ -432,7 +432,8 @@ public class ClientSession implements INioHandler {
 			return;
 		}
 		String n = msg.getParam(0);
-		if( !IrcSyntax.isNickname(n, node.getNickLength()) ) {
+		// "anonymous" is the origin of an anonymous channel's messages: no user may have it (RFC 2811 section 4.2.1)
+		if( !IrcSyntax.isNickname(n, node.getNickLength()) || n.equalsIgnoreCase("anonymous") ) {
 			numeric(Numeric.ERR_ERRONEUSNICKNAME, n, "Erroneous nickname");
 			return;
 		}
@@ -551,7 +552,7 @@ public class ClientSession implements INioHandler {
 		all.add("CHANTYPES=#&+!");
 		all.add("CHANLIMIT=#&:"+node.getMaxChannels());
 		all.add("PREFIX=(ov)@+");
-		all.add("CHANMODES=beI,k,l,imnpst");
+		all.add("CHANMODES=beI,k,l,aimnpqst");
 		all.add("CHANNELLEN="+IrcSyntax.MAX_CHANNEL_LENGTH);
 		all.add("MODES="+ChannelCommands.MAX_MODE_PARAMS);
 		all.add("NICKLEN="+node.getNickLength());

@@ -15,7 +15,7 @@ It is being built in stages, newest RFCs first:
 channels and messages (step b), and the query commands (step c, first part: AWAY, ISON, USERHOST,
 WHO, WHOIS, WHOWAS, VERSION, TIME, ADMIN, INFO, STATS and WALLOPS) and the operator commands OPER
 and KILL, the service commands (SERVICE, SQUERY and SERVLIST) and messages to server and host masks, and the client (step d): the `IrcClient` library and the
-terminal client `pirc`, then TLS, the server's `main` and the launcher (step e), which finish stage 1. Stage 2 (RFC 2811 in full) has begun: the `e` and `I` lists, the `+` channels and the `!` safe channels.
+terminal client `pirc`, then TLS, the server's `main` and the launcher (step e), which finish stage 1. Stage 2 (RFC 2811 in full) has begun: the `e` and `I` lists, the `+` channels the `!` safe channels and the modes `a` and `q`.
 
 | Package | What it holds |
 |---|---|

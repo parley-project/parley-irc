@@ -12,6 +12,13 @@
 
 ### Added
 
+- **Stage 2 step (d), the modes `a` and `q`** (RFC 2811 sections 4.2.1 and 4.2.5; decisions D69 to D71): on an
+  anonymous channel (`&` and `!` only; `&` operators toggle it, only a `!` channel's creator sets it and it stays)
+  everything members send, JOIN, PART, KICK, TOPIC and MODE included, comes from `anonymous!anonymous@anonymous.`
+  for the others; NAMES, WHO and WHOIS show nobody else; a QUIT is a masked PART; a nickname change is not told
+  to it; the nickname `anonymous` is refused (432). `q` is set by a server only (users get 472): a quiet
+  channel's joins, parts, kicks and nickname changes are not told to the others, and NAMES and WHO show only the
+  user. 005: `CHANMODES=beI,k,l,aimnpqst`.
 - **Stage 2 step (c), `!` safe channels** (RFC 2811 sections 3.2, 4.1.1 and 5.2; decisions D65 to D67):
   `JOIN !!short` makes a safe channel named `!` + a five-character ID + the short name. The ID is the Unix
   time in seconds modulo 36^5 in the RFC's base (`ChannelIds`). A short name that any safe channel has is refused
