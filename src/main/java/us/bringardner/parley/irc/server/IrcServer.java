@@ -80,8 +80,6 @@ public class IrcServer extends NioServer {
 	public static final String PROPERTY_PREFIX = "parley.irc";
 	public static final String PROPERTY_PASSWORD = "password";
 	public static final String PROPERTY_NUMERIC_005 = "numeric005";
-	/** true or false: whether this server runs (a server made with {@link #setEnabledByDefault} false runs only when this is true) */
-	public static final String PROPERTY_ENABLED = "enabled";
 	public static final String NUMERIC_005_ISUPPORT = "isupport";
 	public static final String NUMERIC_005_BOUNCE = "bounce";
 	/** RFC 7194 section 1 */
@@ -92,17 +90,6 @@ public class IrcServer extends NioServer {
 	private volatile IrcNode node;
 	private volatile byte[] password;
 	private volatile boolean isupport = true;
-	private volatile boolean enabledByDefault = true;
-	private volatile boolean secureByDefault;
-
-	/** Why a server did not start, when its settings say it is not to run: not a failure */
-	public static class NotEnabledException extends IOException {
-		private static final long serialVersionUID = 1L;
-
-		public NotEnabledException(String message) {
-			super(message);
-		}
-	}
 
 	/** A server with the {@value #PROPERTY_PREFIX} settings */
 	public IrcServer() {
@@ -120,19 +107,6 @@ public class IrcServer extends NioServer {
 		setDefaultPort(defaultPort);
 		setHandlerFactory(() -> new ClientSession(this));
 		setDecoderFactory(IrcMessage::newDecoder);
-	}
-
-	/**
-	 * @param enabled whether the server runs when {@code <prefix>.enabled} isn't set (true unless changed);
-	 *        read when the server starts
-	 */
-	public void setEnabledByDefault(boolean enabled) {
-		this.enabledByDefault = enabled;
-	}
-
-	/** @param secure whether the server is secure when {@code <prefix>.secure} isn't set; read when the server starts */
-	public void setSecureByDefault(boolean secure) {
-		this.secureByDefault = secure;
 	}
 
 	/** IRC clients register instead of logging in (decision D22) */
@@ -154,9 +128,6 @@ public class IrcServer extends NioServer {
 		try {
 			prepare();
 			return null;
-		} catch (NotEnabledException e) {
-			logInfo("Server "+getName()+" is off: "+e.getMessage());
-			return e;
 		} catch (IOException e) {
 			logError("Server "+getName()+" not started: "+e.getMessage(), e);
 			return e;
@@ -164,15 +135,6 @@ public class IrcServer extends NioServer {
 	}
 
 	private synchronized void prepare() throws IOException {
-		// every decision is made here, once the settings file has been read (not when the server is made)
-		String enabled = getProperty(propertyName(PROPERTY_ENABLED));
-		boolean on = enabled == null || enabled.trim().isEmpty() ? enabledByDefault : Boolean.parseBoolean(enabled.trim());
-		if( !on ) {
-			throw new NotEnabledException("it runs only when "+propertyName(PROPERTY_ENABLED)+" is true");
-		}
-		if( secureByDefault && getProperty(propertyName("secure")) == null ) {
-			setSecure(true);
-		}
 		// OPER logs in against the server's user registry (decision D48), so one is required
 		if( getUserRegistry() == null ) {
 			String setting = propertyName(AUTHENTICATION_PROVIDER_PROPERTY);

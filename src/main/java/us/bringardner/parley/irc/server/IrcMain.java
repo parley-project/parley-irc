@@ -24,7 +24,6 @@
  */
 package us.bringardner.parley.irc.server;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -59,8 +58,9 @@ public final class IrcMain {
 	}
 
 	/**
-	 * The servers, made but not started: the plain one and the TLS one. Which of them runs, and whether
-	 * the TLS one is secure, is decided by each server when it starts, after its settings file is read.
+	 * The servers, made but not started: the plain one (parley.irc, 6667) and the TLS one (parley.ircs,
+	 * 6697), as Pop3Server.main makes POP3 and POP3S. Which run is for the launcher (parley.servers);
+	 * the TLS one refuses to start, saying why, while it has no key store.
 	 *
 	 * @return the plain server, then the TLS server
 	 */
@@ -68,8 +68,7 @@ public final class IrcMain {
 		List<IrcServer> ret = new ArrayList<IrcServer>();
 		ret.add(new IrcServer());
 		IrcServer tls = new IrcServer(TLS_PREFIX, TLS_PORT);
-		tls.setEnabledByDefault(false);
-		tls.setSecureByDefault(true);
+		tls.setSecure(true);
 		ret.add(tls);
 		return ret;
 	}
@@ -78,71 +77,8 @@ public final class IrcMain {
 	static List<ServerMain.Service> services() {
 		List<ServerMain.Service> ret = new ArrayList<ServerMain.Service>();
 		for (IrcServer s : servers()) {
-			ret.add(service(s, s.getPropertyPrefix().equals(TLS_PREFIX) ? "IRC server (TLS)" : "IRC server"));
+			ret.add(ServerMain.service(s, s.getPropertyPrefix().equals(TLS_PREFIX) ? "IRC server (TLS)" : "IRC server"));
 		}
 		return ret;
-	}
-
-	/** A server as {@link ServerMain} runs it; one whose settings say it is off is not a failure, it just isn't running */
-	static ServerMain.Service service(IrcServer server, String name) {
-		ServerMain.Service s = ServerMain.service(server, name);
-		return new ServerMain.Service() {
-			private volatile boolean off;
-
-			@Override
-			public String name() {
-				return off ? name+" is off: set "+server.propertyName(IrcServer.PROPERTY_ENABLED)+"=true to run it, and it was not" : name;
-			}
-
-			@Override
-			public void startAndWait(long timeoutMillis) throws IOException {
-				try {
-					s.startAndWait(timeoutMillis);
-				} catch (IOException e) {
-					if( !isNotEnabled(e) ) {
-						throw e;
-					}
-					off = true;
-				}
-			}
-
-			@Override
-			public int port() {
-				return off ? 0 : s.port();
-			}
-
-			@Override
-			public void stop(long timeoutMillis) throws InterruptedException {
-				if( !off ) {
-					s.stop(timeoutMillis);
-				}
-			}
-
-			@Override
-			public void awaitStop() throws InterruptedException {
-				if( !off ) {
-					s.awaitStop();
-				}
-			}
-
-			@Override
-			public int connections() {
-				return off ? 0 : s.connections();
-			}
-
-			@Override
-			public java.util.List<us.bringardner.parley.net.server.ParleyConnection> connectionList() {
-				return off ? java.util.Collections.emptyList() : s.connectionList();
-			}
-		};
-	}
-
-	private static boolean isNotEnabled(Throwable e) {
-		for (Throwable t = e; t != null; t = t.getCause()) {
-			if( t instanceof IrcServer.NotEnabledException ) {
-				return true;
-			}
-		}
-		return false;
 	}
 }
