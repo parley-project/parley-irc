@@ -125,14 +125,34 @@ class ChannelCommands {
 	private void join(String name, String key) {
 		IrcUser u = me();
 		char type = name.charAt(0);
-		if( (type != '#' && type != '&' && type != '+') || !IrcSyntax.isChannelName(name) ) {
+		// !!shortname makes a safe channel with a new ID; !IDshortname joins one (RFC 2811 section 3.2)
+		boolean make = name.startsWith("!!");
+		String valid = make ? "!AAAAA"+name.substring(2) : name;
+		if( (type != '#' && type != '&' && type != '+' && type != '!') || !IrcSyntax.isChannelName(valid) ) {
 			numeric(Numeric.ERR_NOSUCHCHANNEL, name, "No such channel");
 			return;
 		}
+		IrcChannel made = null;
+		if( make ) {
+			made = node.createSafeChannel(name.substring(2));
+			if( made == null ) {
+				numeric(Numeric.ERR_UNAVAILRESOURCE, name, "Channel name is already in use");
+				return;
+			}
+		}
 		while( true ) {
-			IrcChannel ch = node.channelToJoin(name);
+			IrcChannel ch = made != null ? made : type == '!' ? node.findChannel(name) : node.channelToJoin(name);
+			if( ch == null ) {
+				// a safe channel is only made by !!shortname, and this one isn't there
+				numeric(Numeric.ERR_NOSUCHCHANNEL, name, "No such channel");
+				return;
+			}
 			synchronized (ch) {
 				if( ch.isGone() ) {
+					if( made != null ) {
+						numeric(Numeric.ERR_NOSUCHCHANNEL, name, "No such channel");
+						return;
+					}
 					// its last member left as we found it; make it again
 					continue;
 				}
@@ -163,7 +183,11 @@ class ChannelCommands {
 						return;
 					}
 				}
+				boolean first = ch.getMemberCount() == 0;
 				ch.add(u);
+				if( made != null && first ) {
+					ch.setCreator(u);
+				}
 				u.joined(ch);
 				ch.send(IrcMessage.of(u.getPrefix(), "JOIN", Collections.singletonList(ch.getName())), null);
 				if( ch.getTopic() != null ) {
@@ -261,13 +285,25 @@ class ChannelCommands {
 				}
 				boolean adding = sign == '+';
 				String arg = null;
-				boolean takesArg = c == 'o' || c == 'v' || IrcChannel.LIST_MODES.indexOf(c) >= 0 || c == 'k' || (c == 'l' && adding);
+				boolean takesArg = c == 'o' || c == 'v' || (c == 'O' && ch.isSafe()) || IrcChannel.LIST_MODES.indexOf(c) >= 0 || c == 'k' || (c == 'l' && adding);
 				if( takesArg && next < msg.getParamCount() ) {
 					arg = msg.getParam(next++);
 				}
 				if( IrcChannel.LIST_MODES.indexOf(c) >= 0 && arg == null ) {
 					if( listed.add(c) ) {
 						listMasks(ch, c);
+					}
+					continue;
+				}
+				if( c == 'O' && ch.isSafe() ) {
+					// RFC 2811 section 4.1.1: no user sets or clears it; MODE !chan O asks who it is (RFC 2812 3.2.3)
+					if( arg == null ) {
+						IrcUser creator = ch.getCreator();
+						if( creator != null ) {
+							numeric(Numeric.RPL_UNIQOPIS, ch.getName(), creator.getNickname());
+						}
+					} else {
+						numeric(Numeric.ERR_CHANOPRIVSNEEDED, ch.getName(), "Channel creator status can't be changed by users");
 					}
 					continue;
 				}

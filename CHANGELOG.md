@@ -12,6 +12,12 @@
 
 ### Added
 
+- **Stage 2 step (c), `!` safe channels** (RFC 2811 sections 3.2, 4.1.1 and 5.2; decisions D65 to D67):
+  `JOIN !!short` makes a safe channel named `!` + a five-character ID + the short name. The ID is the Unix
+  time in seconds modulo 36^5 in the RFC's base (`ChannelIds`). A short name that any safe channel has is refused
+  with 437 "Channel name is already in use". `JOIN !IDshort` joins an existing safe channel, and 403 if there is
+  none. The first member is the channel creator and an operator; `MODE !chan O` answers 325, and setting or
+  clearing `O` is refused with 482. `CHANTYPES=#&+!`.
 - **Stage 2 step (b), `+` channels** (RFC 2811 sections 2.3 and 2.4.1; decision D64): a `+` channel has no channel
   operators (nobody gets `@`, not even the first member) and supports no modes: every MODE change or list
   query answers 477, and its mode is always `+t`. As `t` is set but nobody is an operator, any member

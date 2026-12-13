@@ -647,6 +647,35 @@ public class IrcNode extends BaseObject {
 		return channels.computeIfAbsent(caseMapping.toLowerCase(name), k -> new IrcChannel(this, name));
 	}
 
+	private volatile java.time.Clock clock = java.time.Clock.systemUTC();
+
+	/** @param clock where the channel IDs of new safe channels get the time from (tests set it) */
+	public void setClock(java.time.Clock clock) {
+		this.clock = clock;
+	}
+
+	/**
+	 * Make a safe channel (RFC 2811 section 3.2): its name is '!', a channel ID made from the time
+	 * ({@link ChannelIds}) and the short name (decision D65). Two channels made in the same second have
+	 * the same ID and different short names.
+	 *
+	 * @param shortName the part of the name after the ID
+	 * @return the new, empty channel, or null if a safe channel with that short name exists (RFC 2811
+	 *         sections 3.2 and 5.2.4); the caller locks it and joins it, or lets it go with
+	 *         {@link #channelEmptied(IrcChannel)}
+	 */
+	synchronized IrcChannel createSafeChannel(String shortName) {
+		for (IrcChannel c : channels.values()) {
+			if( c.isSafe() && caseMapping.equals(c.getShortName(), shortName) ) {
+				return null;
+			}
+		}
+		// (two channels made in the same second get the same ID, with different short names: no clash)
+		IrcChannel ret = new IrcChannel(this, "!"+ChannelIds.of(clock.millis()/1000)+shortName);
+		channels.put(caseMapping.toLowerCase(ret.getName()), ret);
+		return ret;
+	}
+
 	/** Called with the channel's lock held, when its last member has left */
 	void channelEmptied(IrcChannel channel) {
 		channel.markGone();

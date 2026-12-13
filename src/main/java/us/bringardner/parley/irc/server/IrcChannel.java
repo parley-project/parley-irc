@@ -33,6 +33,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import us.bringardner.parley.irc.protocol.IrcMessage;
+import us.bringardner.parley.irc.protocol.IrcSyntax;
 import us.bringardner.parley.irc.protocol.Masks;
 
 /**
@@ -60,6 +61,8 @@ public class IrcChannel {
 	static final class Member {
 		boolean op;
 		boolean voice;
+		/** the channel creator of a safe channel (mode O, RFC 2811 section 4.1.1) */
+		boolean creator;
 
 		/** @return "@", "+" or "" (RFC 2812 section 3.2.5) */
 		String prefix() {
@@ -90,6 +93,35 @@ public class IrcChannel {
 		if( isModeless() ) {
 			// RFC 2811 section 2.3: all modes unset except t, which is set
 			flags.add('t');
+		}
+	}
+
+	/** @return true for a safe channel ('!', RFC 2811 section 3.2) */
+	public boolean isSafe() {
+		return name.charAt(0) == '!';
+	}
+
+	/** @return a safe channel's short name, the part of its name after the ID, else its name */
+	public String getShortName() {
+		return isSafe() ? name.substring(1+IrcSyntax.CHANNEL_ID_LENGTH) : name;
+	}
+
+	/** @return the channel creator while the creator is on the channel (a safe channel), else null */
+	public synchronized IrcUser getCreator() {
+		for (Map.Entry<IrcUser, Member> e : members.entrySet()) {
+			if( e.getValue().creator ) {
+				return e.getKey();
+			}
+		}
+		return null;
+	}
+
+	/** Make a member the channel creator (mode O): the one who made the safe channel */
+	synchronized void setCreator(IrcUser u) {
+		Member m = members.get(u);
+		if( m != null ) {
+			m.creator = true;
+			m.op = true;
 		}
 	}
 
