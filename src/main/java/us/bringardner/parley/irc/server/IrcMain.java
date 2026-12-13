@@ -24,6 +24,7 @@
  */
 package us.bringardner.parley.irc.server;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -58,20 +59,18 @@ public final class IrcMain {
 	}
 
 	/**
-	 * The servers the settings ask for, made but not started
+	 * The servers, made but not started: the plain one and the TLS one. Which of them runs, and whether
+	 * the TLS one is secure, is decided by each server when it starts, after its settings file is read.
 	 *
-	 * @return the plain server, then the TLS server if there is one
+	 * @return the plain server, then the TLS server
 	 */
 	static List<IrcServer> servers() {
 		List<IrcServer> ret = new ArrayList<IrcServer>();
 		ret.add(new IrcServer());
-		if( hasSettings(TLS_PREFIX) ) {
-			IrcServer tls = new IrcServer(TLS_PREFIX, TLS_PORT);
-			if( System.getProperty(tls.propertyName("secure")) == null ) {
-				tls.setSecure(true);
-			}
-			ret.add(tls);
-		}
+		IrcServer tls = new IrcServer(TLS_PREFIX, TLS_PORT);
+		tls.setEnabledByDefault(false);
+		tls.setSecureByDefault(true);
+		ret.add(tls);
 		return ret;
 	}
 
@@ -79,16 +78,68 @@ public final class IrcMain {
 	static List<ServerMain.Service> services() {
 		List<ServerMain.Service> ret = new ArrayList<ServerMain.Service>();
 		for (IrcServer s : servers()) {
-			ret.add(ServerMain.service(s, s.getPropertyPrefix().equals(TLS_PREFIX) ? "IRC server (TLS)" : "IRC server"));
+			ret.add(service(s, s.getPropertyPrefix().equals(TLS_PREFIX) ? "IRC server (TLS)" : "IRC server"));
 		}
 		return ret;
 	}
 
-	/** true if any system property (the settings are in them by now) is under the prefix */
-	static boolean hasSettings(String prefix) {
-		String start = prefix+".";
-		for (String n : System.getProperties().stringPropertyNames()) {
-			if( n.startsWith(start) ) {
+	/** A server as {@link ServerMain} runs it; one whose settings say it is off is not a failure, it just isn't running */
+	static ServerMain.Service service(IrcServer server, String name) {
+		ServerMain.Service s = ServerMain.service(server, name);
+		return new ServerMain.Service() {
+			private volatile boolean off;
+
+			@Override
+			public String name() {
+				return off ? name+" is off: set "+server.propertyName(IrcServer.PROPERTY_ENABLED)+"=true to run it, and it was not" : name;
+			}
+
+			@Override
+			public void startAndWait(long timeoutMillis) throws IOException {
+				try {
+					s.startAndWait(timeoutMillis);
+				} catch (IOException e) {
+					if( !isNotEnabled(e) ) {
+						throw e;
+					}
+					off = true;
+				}
+			}
+
+			@Override
+			public int port() {
+				return off ? 0 : s.port();
+			}
+
+			@Override
+			public void stop(long timeoutMillis) throws InterruptedException {
+				if( !off ) {
+					s.stop(timeoutMillis);
+				}
+			}
+
+			@Override
+			public void awaitStop() throws InterruptedException {
+				if( !off ) {
+					s.awaitStop();
+				}
+			}
+
+			@Override
+			public int connections() {
+				return off ? 0 : s.connections();
+			}
+
+			@Override
+			public java.util.List<us.bringardner.parley.net.server.ParleyConnection> connectionList() {
+				return off ? java.util.Collections.emptyList() : s.connectionList();
+			}
+		};
+	}
+
+	private static boolean isNotEnabled(Throwable e) {
+		for (Throwable t = e; t != null; t = t.getCause()) {
+			if( t instanceof IrcServer.NotEnabledException ) {
 				return true;
 			}
 		}

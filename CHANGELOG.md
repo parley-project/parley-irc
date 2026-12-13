@@ -76,3 +76,9 @@
   into the jar, with `Pirc` as its main class, so `parley add pirc us.bringardner.parley:parley-irc`
   works, and `parley add ircd us.bringardner.parley:parley-irc us.bringardner.parley.irc.server.IrcMain`
   adds the server. (Decision D57.)
+- **Servers decide when they start (D58)**: `IrcMain` no longer looks at System properties to choose
+  whether the TLS server exists or is secure; both servers are made, and `IrcServer.prepareToStart`
+  decides, after the settings file is read. New setting `<server>.enabled` (default true for
+  `parley.irc`, false for `parley.ircs`): a server whose setting is not true does not run, and that is
+  not a failure. `secure` for `parley.ircs` is on unless its setting says otherwise. Any `parley.ircs.*`
+  setting no longer starts the TLS server: set `parley.ircs.enabled=true`.

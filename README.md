@@ -202,7 +202,8 @@ java -cp ... us.bringardner.parley.irc.server.IrcMain /etc/parley/irc.properties
 parley.irc.dataStore=/var/lib/parley/irc            # holds node.properties (the node's name, MOTD ...)
 parley.irc.authenticationProvider=us.bringardner.parley.net.server.PropertiesUserRegistry
 
-# IRC over TLS (RFC 7194): any parley.ircs.* setting starts a second server, on 6697, secure
+# IRC over TLS (RFC 7194): the second server, on 6697, runs when this is true, and is secure
+parley.ircs.enabled=true
 parley.ircs.dataStore=/var/lib/parley/irc          # the same DataStore: one node for both
 parley.ircs.authenticationProvider=us.bringardner.parley.net.server.PropertiesUserRegistry
 parley.ircs.keyStoreName=/etc/parley/irc.p12
@@ -210,8 +211,11 @@ parley.ircs.keyStoreType=PKCS12
 parley.ircs.keyStorePassword=@file:/etc/parley/irc.p12.password
 ```
 
-The plain server is `parley.irc` on port 6667. The TLS server is `parley.ircs`, on 6697, and is
-secure unless `parley.ircs.secure=false`. Each takes the settings of every Parley server, and
+The plain server is `parley.irc` on port 6667. The TLS server is `parley.ircs`, on 6697. It runs
+only when `parley.ircs.enabled=true` (`parley.irc.enabled=false` turns the plain one off), and is
+secure unless `parley.ircs.secure=false`. Both decisions are made when the server starts, after its
+settings file is read, so the file can hold them. A server that is off is not a failure: the other
+runs, and the start-up output says which is off. Each takes the settings of every Parley server, and
 `password` and `numeric005` of its own. The names are in `META-INF/parley/settings.list`, so a
 misspelled `parley.irc.*` name is warned about at start-up.
 

@@ -100,30 +100,85 @@ class IrcMainTest extends ServerTestBase {
 		assertEquals(List.of(), k.undeclared(asked));
 	}
 
+	/** Nothing is decided when the servers are made: both exist, and each decides when it starts */
 	@Test
-	void theTlsServerOnlyComesWithItsSettings() {
-		List<ServerMain.Service> services = IrcMain.services();
-		assertEquals(1, services.size());
-		assertEquals("IRC server", services.get(0).name());
-		property("parley.ircs.port", "6999");
-		services = IrcMain.services();
-		assertEquals(2, services.size());
-		assertEquals("IRC server (TLS)", services.get(1).name());
-	}
-
-	@Test
-	void theTlsServerIsSecureUnlessTheSettingSaysNo() {
-		property("parley.ircs.maxConnections", "10");
+	void bothServersAreMadeAndTheTlsOneIsOffUnlessItsSettingsSayTrue() throws Exception {
 		List<IrcServer> servers = IrcMain.servers();
 		assertEquals(2, servers.size());
-		assertFalse(servers.get(0).isSecure());
 		assertEquals(IrcServer.DEFAULT_PORT, servers.get(0).getPort());
-		assertTrue(servers.get(1).isSecure());
 		assertEquals(IrcMain.TLS_PORT, servers.get(1).getPort());
-		property("parley.ircs.secure", "false");
+		// a setting that is there makes no difference until the server starts
+		property("parley.ircs.maxConnections", "10");
 		assertFalse(IrcMain.servers().get(1).isSecure());
-		assertTrue(IrcMain.hasSettings(IrcMain.TLS_PREFIX));
-		assertFalse(IrcMain.hasSettings("parley.ircz"));
+		assertEquals("IRC server", IrcMain.services().get(0).name());
+		assertEquals("IRC server (TLS)", IrcMain.services().get(1).name());
+
+		IrcServer plain = new IrcServer(IrcServer.PROPERTY_PREFIX, 0);
+		plain.setUserRegistry(registry());
+		plain.setNode(new IrcNode(nodeSettings()));
+		IrcServer tls = new IrcServer(IrcMain.TLS_PREFIX, 0);
+		tls.setEnabledByDefault(false);
+		tls.setSecureByDefault(true);
+		tls.setUserRegistry(registry());
+		tls.setNode(new IrcNode(nodeSettings()));
+		ServerMain.Service service = IrcMain.service(tls, "IRC server (TLS)");
+		try {
+			service.startAndWait(5000);
+			assertEquals(0, service.port());
+			assertTrue(service.name().contains("is off"), service.name());
+			assertTrue(service.name().contains("parley.ircs.enabled"), service.name());
+			assertEquals(0, service.connections());
+			service.stop(1000);
+			service.awaitStop();
+		} finally {
+			tls.stop(1000, false);
+			plain.stop(1000, false);
+		}
+	}
+
+	/** true turns the TLS server on, and it is secure unless its own setting says not */
+	@Test
+	void theTlsServerRunsWhenEnabledAndIsSecureUnlessTheSettingSaysNo() throws Exception {
+		property("parley.ircs.enabled", "true");
+		for (String secure : new String[] { null, "false" }) {
+			if( secure != null ) {
+				property("parley.ircs.secure", secure);
+			}
+			IrcServer tls = new IrcServer(IrcMain.TLS_PREFIX, 0);
+			tls.setEnabledByDefault(false);
+			tls.setSecureByDefault(true);
+			tls.setUserRegistry(registry());
+			tls.setNode(new IrcNode(nodeSettings()));
+			if( secure == null ) {
+				// the key store is only needed by a secure server
+				property("parley.ircs.keyStoreName", "/test-keystore.p12");
+				property("parley.ircs.keyStoreType", "PKCS12");
+				property("parley.ircs.keyStorePassword", "changeit");
+			}
+			try {
+				ServerMain.Service service = IrcMain.service(tls, "IRC server (TLS)");
+				service.startAndWait(5000);
+				assertEquals("IRC server (TLS)", service.name());
+				assertTrue(service.port() > 0);
+				assertEquals(secure == null, tls.isSecure(), "secure when the setting isn't there, as it says when it is");
+				service.stop(1000);
+			} finally {
+				tls.stop(1000, false);
+			}
+		}
+	}
+
+	/** A real failure is still a failure: only "off" is quiet */
+	@Test
+	void aServerThatCantStartStillFails() {
+		IrcServer s = new IrcServer(IrcServer.PROPERTY_PREFIX, 0); // no user registry (D48)
+		ServerMain.Service service = IrcMain.service(s, "IRC server");
+		try {
+			service.startAndWait(5000);
+			org.junit.jupiter.api.Assertions.fail("no registry: it must not start");
+		} catch (IOException e) {
+			assertTrue(e.getMessage().contains("user registry"), e.getMessage());
+		}
 	}
 
 	/** The port setting is read when the server starts, so a settings file can give it */
