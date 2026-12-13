@@ -215,6 +215,14 @@ secure unless `parley.ircs.secure=false`. Each takes the settings of every Parle
 `password` and `numeric005` of its own. The names are in `META-INF/parley/settings.list`, so a
 misspelled `parley.irc.*` name is warned about at start-up.
 
+With parley-launcher, which fetches the jars a program needs (the jar's `META-INF/parley/launcher.list`
+is made by `parley-launcher-maven-plugin` as it is built):
+
+```
+parley add pirc us.bringardner.parley:parley-irc                                              # the terminal client
+parley add ircd us.bringardner.parley:parley-irc us.bringardner.parley.irc.server.IrcMain     # the server
+```
+
 `pirc -s host` speaks TLS from the first byte and checks the host name; the certificate must be one
 the JVM trusts (`-Djavax.net.ssl.trustStore=...`), and `--no-verify` turns the host name check off.
 

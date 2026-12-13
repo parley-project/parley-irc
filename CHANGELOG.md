@@ -72,3 +72,7 @@
   server sees the QUIT text and not a dropped connection. The client's TLS is tested against a server
   with a certificate: a trusted one, a host name that doesn't match, an untrusted one, and a plain
   client on the secure port.
+- **Run with parley-launcher**: `parley-launcher-maven-plugin` writes `META-INF/parley/launcher.list`
+  into the jar, with `Pirc` as its main class, so `parley add pirc us.bringardner.parley:parley-irc`
+  works, and `parley add ircd us.bringardner.parley:parley-irc us.bringardner.parley.irc.server.IrcMain`
+  adds the server. (Decision D57.)

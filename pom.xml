@@ -32,6 +32,25 @@
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-source-plugin</artifactId>
 			</plugin>
+			<!-- Writes META-INF/parley/launcher.list into the jar (the main class, and every jar the
+			     program needs with its SHA-256), so parley-launcher can run it:
+			       parley add pirc us.bringardner.parley:parley-irc
+			       parley add ircd us.bringardner.parley:parley-irc us.bringardner.parley.irc.server.IrcMain -->
+			<plugin>
+				<groupId>us.bringardner.parley</groupId>
+				<artifactId>parley-launcher-maven-plugin</artifactId>
+				<version>${project.version}</version>
+				<executions>
+					<execution>
+						<goals>
+							<goal>list</goal>
+						</goals>
+					</execution>
+				</executions>
+				<configuration>
+					<mainClass>us.bringardner.parley.irc.client.Pirc</mainClass>
+				</configuration>
+			</plugin>
 		</plugins>
 
 		<pluginManagement>
