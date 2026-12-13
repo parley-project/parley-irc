@@ -72,7 +72,8 @@ public class ClientSession implements INioHandler {
 	/** The commands of later steps: before registering they get 451, after it 421 until they are built */
 	private static final List<String> KNOWN = java.util.Arrays.asList("MOTD", "LUSERS", "MODE",
 			"JOIN", "PART", "TOPIC", "NAMES", "LIST", "INVITE", "KICK", "PRIVMSG", "NOTICE",
-			"AWAY", "ISON", "USERHOST", "WHO", "WHOIS", "WHOWAS", "VERSION", "TIME", "ADMIN", "INFO", "STATS", "WALLOPS");
+			"AWAY", "ISON", "USERHOST", "WHO", "WHOIS", "WHOWAS", "VERSION", "TIME", "ADMIN", "INFO", "STATS", "WALLOPS",
+			"OPER", "KILL");
 	private static final DateTimeFormatter CREATED = DateTimeFormatter.ofPattern("EEE MMM d yyyy 'at' HH:mm:ss 'UTC'", Locale.ROOT).withZone(ZoneOffset.UTC);
 
 	private final IrcServer server;
@@ -85,6 +86,7 @@ public class ClientSession implements INioHandler {
 	private volatile String quitReason;
 	private ChannelCommands channels;
 	private QueryCommands queries;
+	private OperatorCommands operators;
 	// Set once the user has gone into the node's WHOWAS history
 	private boolean remembered;
 
@@ -116,6 +118,7 @@ public class ClientSession implements INioHandler {
 		this.node = server.getNode();
 		this.channels = new ChannelCommands(this, node);
 		this.queries = new QueryCommands(this, node);
+		this.operators = new OperatorCommands(this, node);
 		this.host = hostOf(connection.getRemoteAddress());
 		node.connectionOpened();
 		countedUnregistered = true;
@@ -320,8 +323,14 @@ public class ClientSession implements INioHandler {
 			case "INFO":   queries.info(msg); break;
 			case "STATS":  queries.stats(msg); break;
 			case "WALLOPS": queries.wallops(msg); break;
+			case "OPER":   operators.oper(msg); break;
+			case "KILL":   operators.kill(msg); break;
 			default:       unknown(cmd); break;
 		}
+	}
+
+	void logDebug(String text) {
+		server.logDebug(() -> text);
 	}
 
 	private void unknown(String cmd) {
@@ -674,15 +683,17 @@ public class ClientSession implements INioHandler {
 		}
 	}
 
-	/** Send ERROR and close once it has been sent (RFC 2812 sections 3.1.7, 3.7.4) */
-	private void closeLink(String reason) {
+	/**
+	 * Send ERROR and close once it has been sent (RFC 2812 sections 3.1.7, 3.7.4). Synchronized,
+	 * because KILL ends another user's link from the killer's connection.
+	 */
+	synchronized void closeLink(String reason) {
 		if( closing ) {
 			return;
 		}
 		send(IrcMessage.of(null, "ERROR", java.util.Collections.singletonList("Closing Link: "+host+" ("+reason+")")));
 		closing = true;
 		quitReason = reason;
-		held.clear();
 		IrcUser u = user;
 		if( u != null ) {
 			ChannelCommands.quit(u, reason);

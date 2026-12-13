@@ -42,3 +42,11 @@
   VERSION (followed by 005 when the server sends RPL_ISUPPORT), TIME, ADMIN (`adminLocation1`,
   `adminLocation2`, `adminEmail`; 423 when none is set), INFO, STATS (`l`, `m`, `o`, `u`) and
   WALLOPS (operators only, to users with mode `w`).
+- **The server, stage 1 step (c), operators** (`OperatorCommands`, decision D48): OPER logs in
+  against the user registry of the server the client is connected to (a `PasswordCredential`), and
+  a user who holds the standard `admin` permission becomes an operator (user mode o); a wrong name
+  or password is 464, counted by the framework like any failed login (the delay, the ban and the
+  limit on attempts), and a right one without the permission is 491. KILL (operators only) sends
+  the user KILL and ERROR, closes the link and tells their channels QUIT with `Killed (op (comment))`.
+  **An IrcServer now needs a user registry** (`authenticationProvider`, or `setUserRegistry`): without
+  one it doesn't start, and says why.

@@ -1,0 +1,145 @@
+/**
+ * <PRE>
+ *
+ * Copyright Tony Bringardner 2026 <A href="http://bringardner.com/tony">Tony Bringardner</A>
+ *
+ *
+ *   Licensed under the Apache License, Version 2.0 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *       <A href="http://www.apache.org/licenses/LICENSE-2.0">http://www.apache.org/licenses/LICENSE-2.0</A>
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ *  </PRE>
+ *
+ *
+ *	@author Tony Bringardner
+ *
+ *
+ */
+package us.bringardner.parley.irc.server;
+
+import java.util.Arrays;
+
+import us.bringardner.parley.iam.AuthenticationResult;
+import us.bringardner.parley.iam.AuthorizationResult;
+import us.bringardner.parley.iam.credential.PasswordCredential;
+import us.bringardner.parley.iam.permission.BasicParleyPermission;
+import us.bringardner.parley.iam.permission.StandardPermissions;
+import us.bringardner.parley.irc.protocol.IrcMessage;
+import us.bringardner.parley.irc.protocol.Numeric;
+import us.bringardner.parley.net.nio.INioConnection;
+
+/**
+ * The operator commands of stage 1 step (c) for one client (decision D48): OPER and KILL (RFC 2812
+ * sections 3.1.4 and 3.7.1). WALLOPS, which operators send, is in {@link QueryCommands}.
+ * <p>
+ * OPER logs in against the user registry of the server the client is connected to: the name and
+ * password are a {@link PasswordCredential}, and a principal that holds the standard permission
+ * {@code admin} on the server as a whole becomes an operator (user mode o). The connection is
+ * logged out again at once, so nothing else sees the principal.
+ *
+ * @author Tony Bringardner
+ */
+class OperatorCommands {
+
+	private final ClientSession session;
+	private final IrcNode node;
+
+	OperatorCommands(ClientSession session, IrcNode node) {
+		this.session = session;
+		this.node = node;
+	}
+
+	private IrcUser me() {
+		return session.getUser();
+	}
+
+	private void numeric(Numeric numeric, String... params) {
+		session.numeric(numeric, params);
+	}
+
+	/**
+	 * RFC 2812 section 3.1.4: {@code OPER name password}. A wrong name or password is 464, as the
+	 * framework counts it (the failure delay, and the connection is closed after too many); a right
+	 * one without the {@code admin} permission, or a registry that can't answer, is 491.
+	 */
+	void oper(IrcMessage msg) {
+		if( !session.needParams(msg, 2) ) {
+			return;
+		}
+		IrcUser u = me();
+		INioConnection c = session.getConnection();
+		PasswordCredential credential = new PasswordCredential(msg.getParam(0), msg.getParam(1).toCharArray(), c.getRequester());
+		boolean operator = false;
+		boolean refused = false;
+		try {
+			AuthenticationResult result;
+			try {
+				result = c.authenticate(credential);
+			} finally {
+				credential.clear();
+			}
+			if( result.getStatus() == AuthenticationResult.Status.AUTHENTICATED ) {
+				AuthorizationResult allowed = c.checkPermission(new BasicParleyPermission(StandardPermissions.ADMIN, null), null);
+				operator = allowed != null && allowed.isAllowed();
+			} else {
+				refused = result.getStatus() == AuthenticationResult.Status.REFUSED;
+			}
+		} catch (RuntimeException e) {
+			// No registry or one that failed: not a wrong password
+			session.logDebug("OPER from "+u+" failed: "+e);
+		} finally {
+			c.logout();
+		}
+		if( operator ) {
+			boolean changed = u.setMode('o');
+			numeric(Numeric.RPL_YOUREOPER, "You are now an IRC operator");
+			if( changed ) {
+				session.send(IrcMessage.of(node.getPrefix(), "MODE", Arrays.asList(u.getNickname(), "+o")));
+			}
+		} else if( refused ) {
+			numeric(Numeric.ERR_PASSWDMISMATCH, "Password incorrect");
+		} else {
+			numeric(Numeric.ERR_NOOPERHOST, "No O-lines for your host");
+		}
+		if( c.isTooManyLoginFailures() ) {
+			session.closeLink("Too many failed OPER attempts");
+		}
+	}
+
+	/**
+	 * RFC 2812 section 3.7.1: {@code KILL nickname comment}, for operators. The user is told with a
+	 * KILL message and an ERROR, their link is closed, and the others on their channels see QUIT
+	 * with {@code Killed (operator (comment))}.
+	 */
+	void kill(IrcMessage msg) {
+		if( !session.needParams(msg, 2) ) {
+			return;
+		}
+		IrcUser u = me();
+		if( !u.isOperator() ) {
+			numeric(Numeric.ERR_NOPRIVILEGES, "Permission Denied- You're not an IRC operator");
+			return;
+		}
+		String nick = msg.getParam(0);
+		IrcUser target = node.findUser(nick);
+		if( target == null ) {
+			if( node.getCaseMapping().equals(nick, node.getName()) ) {
+				numeric(Numeric.ERR_CANTKILLSERVER, "You can't kill a server!");
+			} else {
+				numeric(Numeric.ERR_NOSUCHNICK, nick, "No such nick/channel");
+			}
+			return;
+		}
+		String comment = msg.getParam(1);
+		target.getSession().send(IrcMessage.of(u.getPrefix(), "KILL",
+				Arrays.asList(target.getNickname(), node.getName()+"!"+u.getNickname()+" ("+comment+")")));
+		target.getSession().closeLink("Killed ("+u.getNickname()+" ("+comment+"))");
+	}
+}

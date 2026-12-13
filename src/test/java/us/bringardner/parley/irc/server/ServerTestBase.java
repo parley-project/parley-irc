@@ -38,6 +38,13 @@ import java.util.function.Predicate;
 
 import org.junit.jupiter.api.AfterEach;
 
+import us.bringardner.parley.iam.EntityId;
+import us.bringardner.parley.iam.ParleyPrincipal;
+import us.bringardner.parley.iam.permission.BasicParleyPermission;
+import us.bringardner.parley.iam.permission.StandardPermissions;
+import us.bringardner.parley.iam.principal.BasicParleyPrincipal;
+import us.bringardner.parley.iam.registry.BasicUserRegistry;
+
 import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.irc.protocol.IrcMessage;
 
@@ -48,6 +55,34 @@ abstract class ServerTestBase {
 
 	protected final List<IrcServer> servers = new ArrayList<IrcServer>();
 	protected final List<TestClient> clients = new ArrayList<TestClient>();
+	/** false: the next server is started without a user registry (it must refuse to start, decision D48) */
+	protected boolean withRegistry = true;
+
+	/** The operator's name and password in {@link #registry()}: it holds the admin permission */
+	protected static final String OPER_NAME = "oper";
+	protected static final String OPER_PASSWORD = "opsecret";
+	/** A user in {@link #registry()} with a password but no admin permission */
+	protected static final String PLAIN_NAME = "plain";
+	protected static final String PLAIN_PASSWORD = "plainpw";
+
+	/** A user registry for OPER: one operator (admin permission), one user without it */
+	protected static BasicUserRegistry registry() {
+		return new TestRegistry();
+	}
+
+	// BasicUserRegistry's way to add users is for the application that owns it, so a subclass does it
+	private static final class TestRegistry extends BasicUserRegistry {
+		TestRegistry() {
+			super(1000); // fewer iterations, to keep the tests quick
+			ParleyPrincipal op = BasicParleyPrincipal.user(EntityId.random(), OPER_NAME);
+			addPrincipal(op);
+			setPassword(op.getId(), OPER_PASSWORD.toCharArray());
+			grant(op.getId(), new BasicParleyPermission(StandardPermissions.ADMIN, null));
+			ParleyPrincipal plain = BasicParleyPrincipal.user(EntityId.random(), PLAIN_NAME);
+			addPrincipal(plain);
+			setPassword(plain.getId(), PLAIN_PASSWORD.toCharArray());
+		}
+	}
 
 	protected static Properties nodeSettings() {
 		Properties p = new Properties();
@@ -67,6 +102,9 @@ abstract class ServerTestBase {
 			setHere.add(n);
 		}
 		IrcServer s = new IrcServer(IrcServer.PROPERTY_PREFIX, 0);
+		if( withRegistry ) {
+			s.setUserRegistry(registry());
+		}
 		if( node != null ) {
 			s.setNode(node);
 		}
@@ -82,6 +120,9 @@ abstract class ServerTestBase {
 			setHere.add(n);
 		}
 		IrcServer s = new IrcServer(IrcServer.PROPERTY_PREFIX, 0);
+		if( withRegistry ) {
+			s.setUserRegistry(registry());
+		}
 		s.setDataStore(store);
 		servers.add(s);
 		s.startAndWait(5000);

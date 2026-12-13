@@ -63,6 +63,10 @@ import us.bringardner.parley.net.nio.NioServer;
  * plus the settings of every parley-net server (dataStore, bindAddress, maxConnections,
  * maxConnectionsPerClient, allowedClients ...).
  * <p>
+ * The server needs a user registry (the {@code authenticationProvider} setting, or
+ * {@link #setUserRegistry}); without one it doesn't start. OPER logs the client in against it and
+ * the permission {@code admin} makes an operator (decision D48).
+ * <p>
  * IRC clients don't log in, so the server's loginTimeLimit doesn't apply; the node's
  * registrationTimeout does instead. A wrong PASS is a refused login to the framework
  * ({@code refuseLogin}), so repeated failures from one address are slowed and banned as they are
@@ -130,6 +134,16 @@ public class IrcServer extends NioServer {
 	}
 
 	private synchronized void prepare() throws IOException {
+		// OPER logs in against the server's user registry (decision D48), so one is required
+		if( getUserRegistry() == null ) {
+			String setting = propertyName(AUTHENTICATION_PROVIDER_PROPERTY);
+			throw new IOException("The IRC server "+getName()+" was not started because it has no user registry. "
+					+"An IRC server needs one: the OPER command checks an operator's name and password against it, "
+					+"and only a user who holds the 'admin' permission there becomes an IRC operator. "
+					+"To fix it, set "+setting+" to the class name of a user registry "
+					+"(for example us.bringardner.parley.net.server.PropertiesUserRegistry), "
+					+"or call setUserRegistry(...) before starting the server.");
+		}
 		IrcNode n = node;
 		if( n == null ) {
 			FileSource store = getDataStore();
