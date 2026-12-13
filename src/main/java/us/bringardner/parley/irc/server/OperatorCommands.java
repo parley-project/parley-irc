@@ -64,6 +64,49 @@ class OperatorCommands {
 		session.numeric(numeric, params);
 	}
 
+	/** How {@link #adminLogin} ended */
+	enum Login {
+		/** Logged in, and the principal holds the {@code admin} permission */
+		ADMIN,
+		/** The registry refused the name or password (the framework counted a failure) */
+		WRONG,
+		/** Anything else: no admin permission, or a registry that couldn't answer */
+		DENIED
+	}
+
+	/**
+	 * Log in against the user registry of the server the client is connected to and check for the
+	 * standard {@code admin} permission on the server as a whole (decisions D48 and D50), then log
+	 * out again. Shared by OPER and SERVICE.
+	 */
+	Login adminLogin(String name, String password, String command) {
+		INioConnection c = session.getConnection();
+		PasswordCredential credential = new PasswordCredential(name, password.toCharArray(), c.getRequester());
+		Login ret = Login.DENIED;
+		try {
+			AuthenticationResult result;
+			try {
+				result = c.authenticate(credential);
+			} finally {
+				credential.clear();
+			}
+			if( result.getStatus() == AuthenticationResult.Status.AUTHENTICATED ) {
+				AuthorizationResult allowed = c.checkPermission(new BasicParleyPermission(StandardPermissions.ADMIN, null), null);
+				if( allowed != null && allowed.isAllowed() ) {
+					ret = Login.ADMIN;
+				}
+			} else if( result.getStatus() == AuthenticationResult.Status.REFUSED ) {
+				ret = Login.WRONG;
+			}
+		} catch (RuntimeException e) {
+			// No registry or one that failed: not a wrong password
+			session.logDebug(command+" login of "+name+" failed: "+e);
+		} finally {
+			c.logout();
+		}
+		return ret;
+	}
+
 	/**
 	 * RFC 2812 section 3.1.4: {@code OPER name password}. A wrong name or password is 464, as the
 	 * framework counts it (the failure delay, and the connection is closed after too many); a right
@@ -75,35 +118,14 @@ class OperatorCommands {
 		}
 		IrcUser u = me();
 		INioConnection c = session.getConnection();
-		PasswordCredential credential = new PasswordCredential(msg.getParam(0), msg.getParam(1).toCharArray(), c.getRequester());
-		boolean operator = false;
-		boolean refused = false;
-		try {
-			AuthenticationResult result;
-			try {
-				result = c.authenticate(credential);
-			} finally {
-				credential.clear();
-			}
-			if( result.getStatus() == AuthenticationResult.Status.AUTHENTICATED ) {
-				AuthorizationResult allowed = c.checkPermission(new BasicParleyPermission(StandardPermissions.ADMIN, null), null);
-				operator = allowed != null && allowed.isAllowed();
-			} else {
-				refused = result.getStatus() == AuthenticationResult.Status.REFUSED;
-			}
-		} catch (RuntimeException e) {
-			// No registry or one that failed: not a wrong password
-			session.logDebug("OPER from "+u+" failed: "+e);
-		} finally {
-			c.logout();
-		}
-		if( operator ) {
+		Login login = adminLogin(msg.getParam(0), msg.getParam(1), "OPER");
+		if( login == Login.ADMIN ) {
 			boolean changed = u.setMode('o');
 			numeric(Numeric.RPL_YOUREOPER, "You are now an IRC operator");
 			if( changed ) {
 				session.send(IrcMessage.of(node.getPrefix(), "MODE", Arrays.asList(u.getNickname(), "+o")));
 			}
-		} else if( refused ) {
+		} else if( login == Login.WRONG ) {
 			numeric(Numeric.ERR_PASSWDMISMATCH, "Password incorrect");
 		} else {
 			numeric(Numeric.ERR_NOOPERHOST, "No O-lines for your host");

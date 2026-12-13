@@ -50,3 +50,12 @@
   the user KILL and ERROR, closes the link and tells their channels QUIT with `Killed (op (comment))`.
   **An IrcServer now needs a user registry** (`authenticationProvider`, or `setUserRegistry`): without
   one it doesn't start, and says why.
+- **The server, stage 1 step (c), services and masks** (`ServiceCommands`, decisions D49 to D51):
+  SERVICE registers a service: the nickname is the login name and the PASS before it the password,
+  checked as OPER's are (the user registry and the `admin` permission; 464 for a wrong login, 492
+  without the permission). A service is in the nickname space but isn't counted or listed as a user
+  (LUSERS counts it as a service) and may not join channels (484). SQUERY sends text to a service
+  (`name` or `name@server`; 408 when there is none), SERVLIST lists services by name mask and type.
+  Operators may send PRIVMSG and NOTICE to `$servermask` and `#hostmask` targets (481 for others, 413
+  and 414 for a mask without a top level domain or with a wildcard in it); a `#` target is a host
+  mask only for an operator when it has a '.' and no channel has the name.

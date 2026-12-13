@@ -56,6 +56,34 @@ public class IrcUser {
 	// The channels the user is on, in the order joined
 	private final Set<IrcChannel> channels = Collections.synchronizedSet(new LinkedHashSet<IrcChannel>());
 
+	// Set for a service (RFC 2812 section 3.1.6); null for a user
+	private volatile ServiceInfo service;
+
+	/** What a service gave with SERVICE: its distribution mask, its type and its description */
+	public static final class ServiceInfo {
+		private final String distribution;
+		private final String type;
+		private final String info;
+
+		ServiceInfo(String distribution, String type, String info) {
+			this.distribution = distribution;
+			this.type = type;
+			this.info = info;
+		}
+
+		public String getDistribution() {
+			return distribution;
+		}
+
+		public String getType() {
+			return type;
+		}
+
+		public String getInfo() {
+			return info;
+		}
+	}
+
 	IrcUser(ClientSession session, String nickname, String user, String host, String realName) {
 		this.session = session;
 		this.nickname = nickname;
@@ -168,6 +196,20 @@ public class IrcUser {
 
 	void left(IrcChannel channel) {
 		channels.remove(channel);
+	}
+
+	/** @return true if this is a service (registered with SERVICE), not a user */
+	public boolean isService() {
+		return service != null;
+	}
+
+	/** @return what the service gave when it registered, or null for a user */
+	public ServiceInfo getService() {
+		return service;
+	}
+
+	void becomeService(String distribution, String type, String info) {
+		service = new ServiceInfo(distribution, type, info);
 	}
 
 	/** @return true for an operator (user mode o or O) */

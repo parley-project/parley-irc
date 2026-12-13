@@ -34,6 +34,7 @@ import java.util.Set;
 
 import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.irc.protocol.IrcSyntax;
+import us.bringardner.parley.irc.protocol.Masks;
 import us.bringardner.parley.irc.protocol.Numeric;
 
 /**
@@ -624,7 +625,8 @@ class ChannelCommands {
 
 	/**
 	 * RFC 2812 sections 3.3.1 and 3.3.2: to channels and nicknames, comma separated. NOTICE gets
-	 * no error replies. Server and host masks ($ and # targets for operators) are step (c).
+	 * no error replies. Operators may also send to server masks ({@code $mask}) and host masks
+	 * ({@code #mask}), see {@link #maskMessage}; decision D51.
 	 */
 	void message(IrcMessage msg, boolean notice) {
 		String cmd = notice ? "NOTICE" : "PRIVMSG";
@@ -644,7 +646,9 @@ class ChannelCommands {
 		u.touch();
 		String text = msg.getParam(1);
 		for (String target : new LinkedHashSet<String>(split(msg.getParam(0)))) {
-			if( IrcSyntax.looksLikeChannel(target) ) {
+			if( isMaskTarget(target, u) ) {
+				maskMessage(u, target, cmd, text, notice);
+			} else if( IrcSyntax.looksLikeChannel(target) ) {
 				IrcChannel ch = node.findChannel(target);
 				if( ch == null ) {
 					if( !notice ) {
@@ -679,6 +683,55 @@ class ChannelCommands {
 					// RFC 2812 section 4.1: the sender is told the user is away
 					numeric(Numeric.RPL_AWAY, to.getNickname(), to.getAwayMessage());
 				}
+			}
+		}
+	}
+
+	/**
+	 * A {@code $} target is always a server mask. A {@code #} target is a host mask only when the
+	 * sender is an operator, it has a '.', and no channel has that name: a channel always wins.
+	 */
+	private boolean isMaskTarget(String target, IrcUser u) {
+		if( target.startsWith("$") ) {
+			return true;
+		}
+		return target.startsWith("#") && u.isOperator() && target.indexOf('.') > 0 && node.findChannel(target) == null;
+	}
+
+	/**
+	 * RFC 2812 section 3.3.1: to every user of the servers whose name matches ({@code $mask}) or
+	 * whose host matches ({@code #mask}), for operators only. The mask must end in a top level
+	 * domain with no wildcard: 413 without a '.', 414 with a wildcard after the last one.
+	 */
+	private void maskMessage(IrcUser u, String target, String cmd, String text, boolean notice) {
+		if( !u.isOperator() ) {
+			if( !notice ) {
+				numeric(Numeric.ERR_NOPRIVILEGES, "Permission Denied- You're not an IRC operator");
+			}
+			return;
+		}
+		String mask = target.substring(1);
+		int dot = mask.lastIndexOf('.');
+		if( dot < 0 ) {
+			if( !notice ) {
+				numeric(Numeric.ERR_NOTOPLEVEL, target, "No toplevel domain specified");
+			}
+			return;
+		}
+		if( Masks.hasWildcards(mask.substring(dot+1)) ) {
+			if( !notice ) {
+				numeric(Numeric.ERR_WILDTOPLEVEL, target, "Wildcard in toplevel domain");
+			}
+			return;
+		}
+		boolean serverMask = target.startsWith("$");
+		if( serverMask && !Masks.matches(mask, node.getName(), node.getCaseMapping()) ) {
+			return;
+		}
+		IrcMessage out = IrcMessage.of(u.getPrefix(), cmd, Arrays.asList(target, text));
+		for (IrcUser to : node.getUsers()) {
+			if( to != u && (serverMask || Masks.matches(mask, to.getHost(), node.getCaseMapping())) ) {
+				to.getSession().send(out);
 			}
 		}
 	}

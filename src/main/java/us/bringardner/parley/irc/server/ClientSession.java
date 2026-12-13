@@ -68,12 +68,14 @@ import us.bringardner.parley.net.nio.INioHandler;
 public class ClientSession implements INioHandler {
 
 	/** Commands a client may send before it registers (RFC 2812 section 3.1) */
-	private static final List<String> BEFORE_REGISTRATION = java.util.Arrays.asList("PASS", "NICK", "USER", "QUIT", "PING", "PONG");
+	private static final List<String> BEFORE_REGISTRATION = java.util.Arrays.asList("PASS", "NICK", "USER", "SERVICE", "QUIT", "PING", "PONG");
 	/** The commands of later steps: before registering they get 451, after it 421 until they are built */
 	private static final List<String> KNOWN = java.util.Arrays.asList("MOTD", "LUSERS", "MODE",
 			"JOIN", "PART", "TOPIC", "NAMES", "LIST", "INVITE", "KICK", "PRIVMSG", "NOTICE",
 			"AWAY", "ISON", "USERHOST", "WHO", "WHOIS", "WHOWAS", "VERSION", "TIME", "ADMIN", "INFO", "STATS", "WALLOPS",
-			"OPER", "KILL");
+			"OPER", "KILL", "SQUERY", "SERVLIST");
+	/** What a service may not do: it is not a user, so it joins no channel (RFC 2812 section 3.1.6) */
+	private static final List<String> NOT_FOR_SERVICES = java.util.Arrays.asList("NICK", "JOIN", "PART", "TOPIC", "INVITE", "KICK");
 	private static final DateTimeFormatter CREATED = DateTimeFormatter.ofPattern("EEE MMM d yyyy 'at' HH:mm:ss 'UTC'", Locale.ROOT).withZone(ZoneOffset.UTC);
 
 	private final IrcServer server;
@@ -87,6 +89,7 @@ public class ClientSession implements INioHandler {
 	private ChannelCommands channels;
 	private QueryCommands queries;
 	private OperatorCommands operators;
+	private ServiceCommands services;
 	// Set once the user has gone into the node's WHOWAS history
 	private boolean remembered;
 
@@ -119,6 +122,7 @@ public class ClientSession implements INioHandler {
 		this.channels = new ChannelCommands(this, node);
 		this.queries = new QueryCommands(this, node);
 		this.operators = new OperatorCommands(this, node);
+		this.services = new ServiceCommands(this, node);
 		this.host = hostOf(connection.getRemoteAddress());
 		node.connectionOpened();
 		countedUnregistered = true;
@@ -292,6 +296,10 @@ public class ClientSession implements INioHandler {
 			return;
 		}
 		node.countCommand(cmd, msg.toBytes().remaining());
+		if( user != null && user.isService() && NOT_FOR_SERVICES.contains(cmd) ) {
+			numeric(Numeric.ERR_RESTRICTED, "Your connection is restricted!");
+			return;
+		}
 		switch (cmd) {
 			case "PASS":   pass(msg); break;
 			case "NICK":   nick(msg); break;
@@ -325,6 +333,9 @@ public class ClientSession implements INioHandler {
 			case "WALLOPS": queries.wallops(msg); break;
 			case "OPER":   operators.oper(msg); break;
 			case "KILL":   operators.kill(msg); break;
+			case "SERVICE": service(msg); break;
+			case "SQUERY": services.squery(msg); break;
+			case "SERVLIST": services.servlist(msg); break;
 			default:       unknown(cmd); break;
 		}
 	}
@@ -354,6 +365,64 @@ public class ClientSession implements INioHandler {
 		if( needParams(msg, 1) ) {
 			password = msg.getParam(0);
 		}
+	}
+
+	/**
+	 * RFC 2812 section 3.1.6: {@code SERVICE nickname reserved distribution type reserved info}. The
+	 * nickname is the login name and the PASS before it the password, checked as OPER's are (decision
+	 * D50: the user registry, and the {@code admin} permission). That login replaces the connection
+	 * password. A service is in the nickname space but is not counted or listed as a user.
+	 */
+	private void service(IrcMessage msg) throws IOException {
+		if( user != null || userName != null ) {
+			numeric(Numeric.ERR_ALREADYREGISTRED, "Unauthorized command (already registered)");
+			return;
+		}
+		if( !needParams(msg, 6) ) {
+			return;
+		}
+		String n = msg.getParam(0);
+		if( !IrcSyntax.isNickname(n, node.getNickLength()) ) {
+			numeric(Numeric.ERR_ERRONEUSNICKNAME, n, "Erroneous nickname");
+			return;
+		}
+		OperatorCommands.Login login = password == null ? OperatorCommands.Login.DENIED : operators.adminLogin(n, password, "SERVICE");
+		password = null;
+		if( login != OperatorCommands.Login.ADMIN ) {
+			if( login == OperatorCommands.Login.WRONG ) {
+				numeric(Numeric.ERR_PASSWDMISMATCH, "Password incorrect");
+			} else {
+				numeric(Numeric.ERR_NOSERVICEHOST, "No service host");
+			}
+			if( connection.isTooManyLoginFailures() ) {
+				closeLink("Too many failed SERVICE attempts");
+			}
+			return;
+		}
+		String old = nick;
+		if( !n.equals(old) && !node.claimNick(this, old, n) ) {
+			numeric(Numeric.ERR_NICKNAMEINUSE, n, "Nickname is already in use");
+			return;
+		}
+		nick = n;
+		userName = n;
+		realName = msg.getParam(5);
+		IrcUser u = new IrcUser(this, n, n, host, realName);
+		u.becomeService(msg.getParam(2), msg.getParam(3), msg.getParam(5));
+		registrationDue = 0;
+		updateDeadline();
+		if( countedUnregistered ) {
+			countedUnregistered = false;
+			node.connectionRegisteredOrClosed();
+		}
+		user = u;
+		node.addUser(u);
+		String name = node.getName();
+		String version = node.getVersion();
+		numeric(Numeric.RPL_YOURESERVICE, "You are service "+n);
+		numeric(Numeric.RPL_YOURHOST, "Your host is "+name+", running version "+version);
+		numeric(Numeric.RPL_CREATED, "This server was created "+CREATED.format(Instant.ofEpochMilli(node.getCreated())));
+		numeric(Numeric.RPL_MYINFO, name, version, IrcNode.USER_MODES, IrcNode.CHANNEL_MODES);
 	}
 
 	/** RFC 2812 section 3.1.2 */
@@ -556,7 +625,7 @@ public class ClientSession implements INioHandler {
 
 	/** RPL_LUSERCLIENT and RPL_LUSERME always; the others only when their count isn't 0 */
 	private void sendLusers() {
-		numeric(Numeric.RPL_LUSERCLIENT, "There are "+node.getUserCount()+" users and 0 services on 1 servers");
+		numeric(Numeric.RPL_LUSERCLIENT, "There are "+node.getUserCount()+" users and "+node.getServiceCount()+" services on 1 servers");
 		int ops = node.getOperatorCount();
 		if( ops > 0 ) {
 			numeric(Numeric.RPL_LUSEROP, Integer.toString(ops), "operator(s) online");

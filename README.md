@@ -14,7 +14,8 @@ It is being built in stages, newest RFCs first:
 **Status:** the shared protocol package (stage 0), the server's registration (stage 1, step a),
 channels and messages (step b), and the query commands (step c, first part: AWAY, ISON, USERHOST,
 WHO, WHOIS, WHOWAS, VERSION, TIME, ADMIN, INFO, STATS and WALLOPS) and the operator commands OPER
-and KILL. The service commands, the client and TLS come next.
+and KILL, the service commands (SERVICE, SQUERY and SERVLIST) and messages to server and host masks.
+The client and TLS come next.
 
 | Package | What it holds |
 |---|---|
@@ -101,7 +102,8 @@ parley.irc.password=@keychain:parley/irc
 # isupport (default) sends RPL_ISUPPORT; bounce keeps 005 for RFC 2812's RPL_BOUNCE
 parley.irc.numeric005=isupport
 # required: the user registry OPER logs in against (a user who holds the admin permission
-# there becomes an IRC operator); the server doesn't start without one
+# there becomes an IRC operator, and a service registers with its name and password);
+# the server doesn't start without one
 parley.irc.authenticationProvider=us.bringardner.parley.net.server.PropertiesUserRegistry
 ```
 

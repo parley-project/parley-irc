@@ -562,13 +562,40 @@ public class IrcNode extends BaseObject {
 		return nick == null ? null : users.get(caseMapping.toLowerCase(nick));
 	}
 
-	/** @return the registered users (a read only view) */
+	/** @return the registered users, not the services (a snapshot) */
 	public Collection<IrcUser> getUsers() {
-		return Collections.unmodifiableCollection(users.values());
+		List<IrcUser> ret = new ArrayList<IrcUser>();
+		for (IrcUser u : users.values()) {
+			if( !u.isService() ) {
+				ret.add(u);
+			}
+		}
+		return Collections.unmodifiableList(ret);
+	}
+
+	/** @return the registered services (a snapshot) */
+	public Collection<IrcUser> getServices() {
+		List<IrcUser> ret = new ArrayList<IrcUser>();
+		for (IrcUser u : users.values()) {
+			if( u.isService() ) {
+				ret.add(u);
+			}
+		}
+		return Collections.unmodifiableList(ret);
 	}
 
 	public int getUserCount() {
-		return users.size();
+		return users.size()-getServiceCount();
+	}
+
+	public int getServiceCount() {
+		int ret = 0;
+		for (IrcUser u : users.values()) {
+			if( u.isService() ) {
+				ret++;
+			}
+		}
+		return ret;
 	}
 
 	public int getOperatorCount() {
