@@ -87,6 +87,8 @@ public class IrcClient implements Closeable {
 	public static final int DEFAULT_SECURE_PORT = 6697;
 	/** Text a message is cut to before it is sent: a whole line may not pass 512 bytes with its prefix */
 	static final int MAX_TEXT_BYTES = 400;
+	/** How long quit() waits for the server to close the link (milliseconds) */
+	static final int QUIT_WAIT = 2000;
 
 	private final NioClient nioClient = new NioClient("irc-client");
 	private final List<IrcListener> listeners = new CopyOnWriteArrayList<IrcListener>();
@@ -106,6 +108,8 @@ public class IrcClient implements Closeable {
 	// State
 	private volatile INioConnection connection;
 	private volatile CompletableFuture<String> registration = new CompletableFuture<String>();
+	// completes when the connection has closed
+	private volatile CompletableFuture<Void> closed = new CompletableFuture<Void>();
 	private volatile String currentNick;
 	private volatile CaseMapping caseMapping = CaseMapping.RFC1459;
 	private volatile boolean registered;
@@ -246,6 +250,7 @@ public class IrcClient implements Closeable {
 			}
 			connecting = true;
 			registration = new CompletableFuture<String>();
+			closed = new CompletableFuture<Void>();
 			registered = false;
 			disconnectedTold = false;
 			errorText = null;
@@ -294,7 +299,11 @@ public class IrcClient implements Closeable {
 		return registered && c != null && c.isOpen();
 	}
 
-	/** QUIT with the reason (RFC 2812 section 3.1.7), and close once it has been sent */
+	/**
+	 * QUIT with the reason (RFC 2812 section 3.1.7). The server closes the link when it has the
+	 * QUIT, so this waits up to {@value #QUIT_WAIT} ms for that, and closes the connection itself if
+	 * it doesn't. Not to be called from a listener.
+	 */
 	public void quit(String reason) throws IOException {
 		INioConnection c = connection;
 		if( c == null || !c.isOpen() ) {
@@ -305,7 +314,14 @@ public class IrcClient implements Closeable {
 		} else {
 			send(IrcMessage.of("QUIT", reason));
 		}
-		c.closeAfterFlush();
+		try {
+			closed.get(QUIT_WAIT, TimeUnit.MILLISECONDS);
+		} catch (TimeoutException | ExecutionException e) {
+			c.close();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			c.close();
+		}
 	}
 
 	/** Close the connection and the client's reactor; safe to call again */
@@ -548,6 +564,7 @@ public class IrcClient implements Closeable {
 			String reason = errorText != null ? errorText : "Connection closed";
 			registration.completeExceptionally(new IOException(registered ? reason : "the connection closed before the server registered the client: "+reason));
 			registered = false;
+			closed.complete(null);
 			if( !disconnectedTold ) {
 				disconnectedTold = true;
 				for (IrcListener l : listeners) {

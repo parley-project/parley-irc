@@ -63,3 +63,12 @@
   client library on `NioClient` with event callbacks, PING answers, nickname fallback while
   registering, and the channels, topics and members it is on; TLS from the first byte with a host
   name check (`setSecure`, `setVerifyHostname`). `pirc` is a line oriented terminal client on it.
+- **The service, TLS and the settings list, stage 1 step (e)** (`IrcMain`; decisions D54 to D56):
+  `IrcMain` runs the server through `ServerMain.run`: the plain server (`parley.irc`, 6667) and, when
+  any `parley.ircs.*` setting is given, a TLS server (`parley.ircs`, 6697, secure unless told
+  otherwise). `META-INF/parley/settings.list` names the settings the module reads. The port setting
+  is now read when the server starts, so a settings file can give it (it was read when the server
+  was made, before the file). `IrcClient.quit` waits for the server to close the link, so the
+  server sees the QUIT text and not a dropped connection. The client's TLS is tested against a server
+  with a certificate: a trusted one, a host name that doesn't match, an untrusted one, and a plain
+  client on the secure port.

@@ -1,0 +1,11 @@
+# The settings parley-irc reads, for the servers' start-up check (parley-net's KnownSettings: the
+# format is described there). Add a name here when code here starts reading it. The node's own
+# settings (name, motd, floodPenalty ...) are in the node's node.properties, not here.
+
+# the servers: plain IRC (6667) and, when it is set up, IRC over TLS (6697, RFC 7194)
+prefix parley.irc
+prefix parley.ircs
+
+# under each of them (IrcServer)
+<server>.password
+<server>.numeric005

@@ -187,6 +187,37 @@ Text goes to the current target (the last channel joined, or `/query nick`); com
 `/`: `/join /part /msg /me /notice /nick /query /topic /names /list /who /whois /away /invite
 /kick /mode /oper /quit /raw /help`; any other command is sent to the server as it is.
 
+## Running the server
+
+`us.bringardner.parley.irc.server.IrcMain` runs the server as a service, through parley-net's
+`ServerMain`: settings files named on the command line, the usual start-up checks, stop on SIGTERM,
+exit code 1 when it can't start.
+
+```
+java -cp ... us.bringardner.parley.irc.server.IrcMain /etc/parley/irc.properties
+```
+
+```
+# /etc/parley/irc.properties
+parley.irc.dataStore=/var/lib/parley/irc            # holds node.properties (the node's name, MOTD ...)
+parley.irc.authenticationProvider=us.bringardner.parley.net.server.PropertiesUserRegistry
+
+# IRC over TLS (RFC 7194): any parley.ircs.* setting starts a second server, on 6697, secure
+parley.ircs.dataStore=/var/lib/parley/irc          # the same DataStore: one node for both
+parley.ircs.authenticationProvider=us.bringardner.parley.net.server.PropertiesUserRegistry
+parley.ircs.keyStoreName=/etc/parley/irc.p12
+parley.ircs.keyStoreType=PKCS12
+parley.ircs.keyStorePassword=@file:/etc/parley/irc.p12.password
+```
+
+The plain server is `parley.irc` on port 6667. The TLS server is `parley.ircs`, on 6697, and is
+secure unless `parley.ircs.secure=false`. Each takes the settings of every Parley server, and
+`password` and `numeric005` of its own. The names are in `META-INF/parley/settings.list`, so a
+misspelled `parley.irc.*` name is warned about at start-up.
+
+`pirc -s host` speaks TLS from the first byte and checks the host name; the certificate must be one
+the JVM trusts (`-Djavax.net.ssl.trustStore=...`), and `--no-verify` turns the host name check off.
+
 ## Building
 
 `mvn install`. Java 11 or later. Depends on `parley-net`, `parley-iam`, `parley-files`,

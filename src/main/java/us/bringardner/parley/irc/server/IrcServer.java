@@ -103,7 +103,8 @@ public class IrcServer extends NioServer {
 	public IrcServer(String prefix, int defaultPort) {
 		setPropertyPrefix(prefix);
 		setName(prefix);
-		setPort(getIntProperty(propertyName(PROPERTY_PORT), defaultPort));
+		// not setPort: the port setting is read when the server starts, after its settings file
+		setDefaultPort(defaultPort);
 		setHandlerFactory(() -> new ClientSession(this));
 		setDecoderFactory(IrcMessage::newDecoder);
 	}
