@@ -43,28 +43,28 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import us.bringardner.parley.core.BaseObject;
+import us.bringardner.parley.core.BuildInfo;
 import us.bringardner.parley.files.FileSource;
-import us.bringardner.parley.files.FileSourceFactory;
 import us.bringardner.parley.io.IoUtils;
 import us.bringardner.parley.irc.protocol.CaseMapping;
 import us.bringardner.parley.irc.protocol.IrcSyntax;
 import us.bringardner.parley.irc.protocol.Prefix;
 
 /**
- * The RFC's "IRC server" (RFC 2812 section 1.1): its name, its users and (later) its channels,
- * shared by every listener ({@link IrcServer}) that names it, plain and TLS alike (decision D6).
+ * The RFC's "IRC server" (RFC 2812 section 1.1): its name, its users and its channels, shared by
+ * every {@link IrcServer} that is given it (decisions D6, D45). An {@code IrcServer} is a Parley
+ * server like any other; the node is what those servers share, not a second kind of server.
  * <p>
- * A node lives in a folder of its own (decision D39), which each listener names with its required
- * {@code <prefix>.node} setting. Its settings are in the fixed file {@value #SETTINGS_FILE} inside
- * that folder (decisions D19, D42), and the other files it keeps (the MOTD now) are reached from
- * it. Every path is a FileSource from the default factory, used as a local file would be
- * (decision D41). Inside the file the names have no prefix:
+ * A node lives in a folder, which is the DataStore of the server that opens it (decision D45): its
+ * settings are in the fixed file {@value #SETTINGS_FILE} inside that folder (decisions D19, D42),
+ * and the other files it keeps (the MOTD now) are named by its settings. Servers share a node when
+ * they are given the same DataStore. Inside the file the names have no prefix:
  * <ul>
  * <li>{@code name}: the server's name, e.g. irc.example.net; required, no default</li>
  * <li>{@code description}: for LINKS and WHOIS (default: the name)</li>
  * <li>{@code network}: the network's name, sent as NETWORK in 005 (default: none)</li>
- * <li>{@code motd}: the message of the day's file; a relative path is in the node's folder, an
- *     absolute one is used as it is. None: 422 ERR_NOMOTD</li>
+ * <li>{@code motd}: the message of the day's file: a path inside the DataStore, or a
+ *     {@code filesource:} URL used as it is. None: 422 ERR_NOMOTD</li>
  * <li>{@code nickLength}: the longest nickname (default 9, RFC 2812)</li>
  * <li>{@code registrationTimeout}: how long a connection has to register (default 60s)</li>
  * <li>{@code pingInterval}: quiet time before the server sends PING (default 2m)</li>
@@ -79,8 +79,9 @@ import us.bringardner.parley.irc.protocol.Prefix;
  * are read once, when the node is made. A name the node doesn't know is logged as a warning, naming
  * the file, and ignored (decision D37), so a misspelled setting doesn't silently give its default.
  * <p>
- * Use {@link #open(String)} so listeners naming the same folder share one node, or make one with
- * {@link #IrcNode(Properties)} and give it to each listener ({@link IrcServer#setNode(IrcNode)}).
+ * Use {@link #open(FileSource, PathResolver)} so servers with the same DataStore share one node, or
+ * make one with {@link #IrcNode(Properties)} and give it to each server
+ * ({@link IrcServer#setNode(IrcNode)}).
  *
  * @author Tony Bringardner
  */
@@ -128,7 +129,17 @@ public class IrcNode extends BaseObject {
 
 	private static final ConcurrentHashMap<String, IrcNode> OPEN = new ConcurrentHashMap<String, IrcNode>();
 
+	/**
+	 * Turns the text of a setting that names a file into a FileSource. The server does it, because
+	 * only a server knows how its DataStore is used ({@code resolveInDataStore}).
+	 */
+	@FunctionalInterface
+	public interface PathResolver {
+		FileSource resolve(String text) throws IOException;
+	}
+
 	private final FileSource folder;
+	private final PathResolver resolver;
 	private final String location;
 	private final List<String> unknownSettings;
 	private final String name;
@@ -161,24 +172,26 @@ public class IrcNode extends BaseObject {
 	 * @throws IOException if the name is missing or not a valid server name, or the MOTD can't be read
 	 */
 	public IrcNode(Properties settings) throws IOException {
-		this(settings, null);
+		this(settings, null, null);
 	}
 
 	/**
-	 * A node from its settings, with its folder for the files it keeps: a relative motd path is
-	 * taken from it.
+	 * A node from its settings, with its folder and the way to find the files they name.
 	 *
 	 * @param settings the node's settings
-	 * @param folder the node's folder, or null (a relative path is then the factory's)
+	 * @param folder the node's folder (the DataStore), or null
+	 * @param resolver finds a file from the text of a setting; null: the text is a path or
+	 *        {@code filesource:} URL as {@link FileSource#of(String)} reads it
 	 * @throws IOException if the name is missing or not a valid server name, or the MOTD can't be read
 	 */
-	public IrcNode(Properties settings, FileSource folder) throws IOException {
+	public IrcNode(Properties settings, FileSource folder, PathResolver resolver) throws IOException {
 		if( settings == null ) {
 			settings = new Properties();
 		}
 		this.nodeSettings = settings;
 		setPropertyPrefix("");
 		this.folder = folder;
+		this.resolver = resolver;
 		this.location = folder == null ? null : folder.getChild(SETTINGS_FILE).getAbsolutePath();
 		unknownSettings = findUnknown(settings);
 		String n = getProperty(PROPERTY_NAME);
@@ -204,24 +217,24 @@ public class IrcNode extends BaseObject {
 
 	/**
 	 * The node in a folder: the same node for every caller that names the same folder, so the
-	 * listeners of one JVM share it (decision D24).
+	 * servers of one JVM that share a DataStore share it (decisions D24, D45).
 	 *
-	 * @param location the node's folder, a path on the default FileSource factory; its settings
-	 *        are in {@value #SETTINGS_FILE} inside it
+	 * @param dir the node's folder, a server's DataStore; its settings are in
+	 *        {@value #SETTINGS_FILE} inside it
+	 * @param resolver finds the files the settings name (the server's {@code resolveInDataStore})
 	 * @throws IOException if the settings file can't be read or its settings are wrong
 	 */
-	public static IrcNode open(String location) throws IOException {
-		if( location == null || location.trim().isEmpty() ) {
+	public static IrcNode open(FileSource dir, PathResolver resolver) throws IOException {
+		if( dir == null ) {
 			throw new IOException("No IRC node folder");
 		}
-		FileSource dir = FileSourceFactory.getDefaultFactory().createFileSource(location.trim());
 		String key = dir.getAbsolutePath();
 		IrcNode ret = OPEN.get(key);
 		if( ret == null ) {
 			synchronized (OPEN) {
 				ret = OPEN.get(key);
 				if( ret == null ) {
-					ret = new IrcNode(load(dir), dir);
+					ret = new IrcNode(load(dir), dir, resolver);
 					OPEN.put(key, ret);
 				}
 			}
@@ -244,20 +257,9 @@ public class IrcNode extends BaseObject {
 		return ret;
 	}
 
-	/**
-	 * A file the node keeps: an absolute path is used as it is; a relative one is in the node's
-	 * folder (or the factory's when the node has none).
-	 */
-	private FileSource nodeFile(String path) throws IOException {
-		if( folder == null || isAbsolute(path) ) {
-			return FileSourceFactory.getDefaultFactory().createFileSource(path);
-		}
-		return folder.getChild(path);
-	}
-
-	// A FileSource is always absolute once made, so a path is judged by how it is written
-	private static boolean isAbsolute(String path) {
-		return path.startsWith("/") || path.startsWith("\\") || (path.length() > 1 && path.charAt(1) == ':');
+	/** A file the node keeps, from the text of the setting that names it */
+	private FileSource nodeFile(String text) throws IOException {
+		return resolver == null ? FileSource.of(text) : resolver.resolve(text);
 	}
 
 	private List<String> findUnknown(Properties settings) {
@@ -329,10 +331,10 @@ public class IrcNode extends BaseObject {
 		return n == null || n.trim().isEmpty() ? null : n.trim();
 	}
 
-	/** @return this server's version, e.g. parley-irc-2.0.0 */
+	/** @return this server's version, e.g. parley-irc-2.0.1-SNAPSHOT (decision D45) */
 	public String getVersion() {
-		String v = IrcNode.class.getPackage().getImplementationVersion();
-		return "parley-irc-"+(v == null ? "dev" : v);
+		BuildInfo info = BuildInfo.of("parley-irc");
+		return "parley-irc-"+(info.isKnown() ? info.getVersion() : "dev");
 	}
 
 	/** @return when the node was made (System.currentTimeMillis() time) */

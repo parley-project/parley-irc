@@ -394,6 +394,8 @@ public class ClientSession implements INioHandler {
 			return;
 		}
 		if( !server.checkPassword(password) ) {
+			// The framework counts it, delays the reply and bans an address that keeps failing
+			connection.refuseLogin("wrong connection password");
 			numeric(Numeric.ERR_PASSWDMISMATCH, "Password incorrect");
 			closeLink("Bad password");
 			return;

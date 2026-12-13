@@ -2,6 +2,14 @@
 
 ## parley-irc 2.0.0 (unreleased)
 
+### Changed
+
+- The node's folder, `node.properties` and the MOTD are now rooted at the server's DataStore
+  (decision D45): the `parley.irc.node` setting is gone; the node's folder is the `dataStore`
+  setting (or `setDataStore`). The `motd` setting is a path inside the DataStore or a `filesource:`
+  URL. A wrong PASS goes through the framework's `refuseLogin` (delay, ban, close) before 464.
+  `IrcNode.getVersion()` reports the version from `BuildInfo`.
+
 ### Added
 
 - **The protocol package** (`us.bringardner.parley.irc.protocol`), shared by the server, its
@@ -12,12 +20,12 @@
   section 2.5, on parley-core's `Wildcards`) and `IrcSyntax` (nicknames, channel names, users,
   keys).
 - **The server, stage 1 step (a)** (`us.bringardner.parley.irc.server`): `IrcNode` (the RFC's
-  server: name, users; a folder of its own holding `node.properties`, shared by the listeners
-  that name it; names it doesn't know are logged as warnings and listed by
+  server: name, users; a folder of its own holding `node.properties`, shared by the servers
+  that have the same DataStore; names it doesn't know are logged as warnings and listed by
   `getUnknownSettings()`), `IrcServer`
-  (a listener on parley-net's `NioServer`, default port 6667), `ClientSession` and `IrcUser`.
-  Registration with PASS (optional listener password, given only as a reference: `@keychain:`,
-  `@file:` or `@env:`; a plain value stops the listener from starting), NICK and
+  (a server on parley-net's `NioServer`, default port 6667), `ClientSession` and `IrcUser`.
+  Registration with PASS (optional server password, given only as a reference: `@keychain:`,
+  `@file:` or `@env:`; a plain value stops the server from starting), NICK and
   USER (RFC 2812's mode bitmask and RFC 1459's form), QUIT, PING and PONG; the welcome 001-004,
   005 as `RPL_ISUPPORT` or kept for `RPL_BOUNCE` (`numeric005`), LUSERS and MOTD; user modes
   (`aiwroOs`); 421 for unknown commands and CAP; flood control (RFC 2812 section 5.8);

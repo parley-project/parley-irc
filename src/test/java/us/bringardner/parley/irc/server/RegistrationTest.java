@@ -194,9 +194,9 @@ class RegistrationTest extends ServerTestBase {
 		secret.setWritable(false, false);
 		secret.setReadable(true, true);
 		secret.setWritable(true, true);
-		Properties listener = new Properties();
-		listener.setProperty("parley.irc.password", "@file:"+secret.getAbsolutePath());
-		IrcServer s = start(new IrcNode(nodeSettings()), listener);
+		Properties serverSettings = new Properties();
+		serverSettings.setProperty("parley.irc.password", "@file:"+secret.getAbsolutePath());
+		IrcServer s = start(new IrcNode(nodeSettings()), serverSettings);
 		assertTrue(s.isPasswordRequired());
 
 		TestClient bad = connect(s);
@@ -221,10 +221,52 @@ class RegistrationTest extends ServerTestBase {
 	}
 
 	@Test
+	void wrongPassGoesThroughTheFrameworksLoginFailureHandling(@TempDir Path dir) throws IOException {
+		FileSource secret = folder(dir).getChild("irc.secret");
+		write(secret, "s3cret\n");
+		secret.setReadable(false, false);
+		secret.setWritable(false, false);
+		secret.setReadable(true, true);
+		secret.setWritable(true, true);
+		Properties serverSettings = new Properties();
+		serverSettings.setProperty("parley.irc.password", "@file:"+secret.getAbsolutePath());
+		// the framework's settings: a short hold, and a ban after two failures from one address
+		serverSettings.setProperty("parley.irc.loginFailureDelay", "300ms");
+		serverSettings.setProperty("parley.irc.loginBanFailures", "2");
+		IrcServer s = start(new IrcNode(nodeSettings()), serverSettings);
+
+		long begin = System.currentTimeMillis();
+		for (int i = 0; i < 2; i++) {
+			TestClient bad = connect(s);
+			bad.send("PASS wrong");
+			bad.send("NICK tony");
+			bad.send("USER tb 0 * :Tony");
+			// the reply is held for the failure delay, then 464 and ERROR arrive and the link closes
+			bad.readCommand("464");
+			bad.readCommand("ERROR");
+			assertTrue(bad.closedByServer());
+		}
+		assertTrue(System.currentTimeMillis()-begin >= 500, "the replies were not delayed");
+
+		// the address is banned now: even the right password isn't let in
+		TestClient banned = connect(s);
+		banned.send("PASS s3cret");
+		banned.send("NICK tony");
+		banned.send("USER tb 0 * :Tony");
+		List<IrcMessage> got = new java.util.ArrayList<IrcMessage>();
+		try {
+			got = banned.readUntil(m -> m.is("001"));
+		} catch (IOException e) {
+			// closed without a welcome
+		}
+		assertFalse(got.stream().anyMatch(m -> m.is("001")), got.toString());
+	}
+
+	@Test
 	void plainPasswordStopsTheStart() {
-		Properties listener = new Properties();
-		listener.setProperty("parley.irc.password", "s3cret");
-		IOException e = assertThrows(IOException.class, () -> start(new IrcNode(nodeSettings()), listener));
+		Properties serverSettings = new Properties();
+		serverSettings.setProperty("parley.irc.password", "s3cret");
+		IOException e = assertThrows(IOException.class, () -> start(new IrcNode(nodeSettings()), serverSettings));
 		assertTrue(e.getMessage().contains("parley.irc.password"), e.getMessage());
 		assertFalse(e.getMessage().contains("s3cret"), e.getMessage());
 	}
@@ -242,9 +284,9 @@ class RegistrationTest extends ServerTestBase {
 
 	@Test
 	void numeric005Bounce() throws IOException {
-		Properties listener = new Properties();
-		listener.setProperty("parley.irc.numeric005", "bounce");
-		IrcServer s = start(new IrcNode(nodeSettings()), listener);
+		Properties serverSettings = new Properties();
+		serverSettings.setProperty("parley.irc.numeric005", "bounce");
+		IrcServer s = start(new IrcNode(nodeSettings()), serverSettings);
 		assertFalse(s.isIsupport());
 		TestClient c = connect(s);
 		c.send("NICK tony");
@@ -255,9 +297,9 @@ class RegistrationTest extends ServerTestBase {
 
 	@Test
 	void badNumeric005() {
-		Properties listener = new Properties();
-		listener.setProperty("parley.irc.numeric005", "both");
-		IOException e = assertThrows(IOException.class, () -> start(new IrcNode(nodeSettings()), listener));
+		Properties serverSettings = new Properties();
+		serverSettings.setProperty("parley.irc.numeric005", "both");
+		IOException e = assertThrows(IOException.class, () -> start(new IrcNode(nodeSettings()), serverSettings));
 		assertTrue(e.getMessage().contains("numeric005"), e.getMessage());
 	}
 
@@ -271,21 +313,18 @@ class RegistrationTest extends ServerTestBase {
 	}
 
 	@Test
-	void nodeFileMotdAndSharing(@TempDir Path dir) throws IOException {
+	void nodeInTheDataStoreMotdAndSharing(@TempDir Path dir) throws IOException {
 		String longLine = "0123456789".repeat(9);
 		// JUnit gives the folder as a Path; everything in it goes through FileSource
 		FileSource folder = folder(dir);
 		write(folder.getChild("motd.txt"), "Welcome to Parley\n"+longLine+"\n");
 		write(folder.getChild(IrcNode.SETTINGS_FILE), "name=irc.example.net\nmotd=motd.txt\nnetwork=ParleyNet\n");
-		// D39: the listener names the node's folder
-		Properties listener = new Properties();
-		listener.setProperty("parley.irc.node", folder.getAbsolutePath());
-		IrcServer a = start(null, listener);
-		IrcServer b = start(null, listener);
+		// D45: the node's folder is the server's DataStore; servers with the same one share the node
+		IrcServer a = startIn(folder, new Properties());
+		IrcServer b = startIn(folder, new Properties());
 		assertNotNull(a.getNode());
 		assertEquals(folder.getChild(IrcNode.SETTINGS_FILE).getAbsolutePath(), a.getNode().getLocation());
 		assertTrue(a.getNode().getUnknownSettings().isEmpty());
-		// one node for the listeners that name the same file
 		assertTrue(a.getNode() == b.getNode());
 
 		TestClient c = connect(a);
@@ -298,32 +337,71 @@ class RegistrationTest extends ServerTestBase {
 		got.stream().filter(m -> m.is("372")).forEach(m -> lines.add(m.getLastParam()));
 		assertEquals(List.of("- Welcome to Parley", "- "+longLine.substring(0, 80), "- "+longLine.substring(80)), lines);
 
-		// a nick taken on one listener is taken on the other
+		// a nick taken on one server is taken on the other
 		TestClient other = connect(b);
 		other.send("NICK Tony");
 		other.readCommand("433");
 	}
 
 	@Test
-	void absoluteMotdIsUsedAsItIs(@TempDir Path dir) throws IOException {
+	void dataStoreSettingNamesTheNodeFolder(@TempDir Path dir) throws IOException {
+		FileSource folder = folder(dir);
+		write(folder.getChild(IrcNode.SETTINGS_FILE), "name=irc.example.net\n");
+		Properties p = new Properties();
+		p.setProperty("parley.irc.dataStore", folder.getAbsolutePath());
+		IrcServer s = start(null, p);
+		assertEquals(folder.getChild(IrcNode.SETTINGS_FILE).getAbsolutePath(), s.getNode().getLocation());
+	}
+
+	@Test
+	void noDataStoreAndNoNodeStopsTheStart() {
+		IOException e = assertThrows(IOException.class, () -> start(null, new Properties()));
+		assertTrue(e.getMessage().contains("dataStore"), e.getMessage());
+	}
+
+	@Test
+	void motdIsAPathInTheDataStoreOrAFileSourceUrl(@TempDir Path dir) throws IOException {
 		FileSource root = folder(dir);
-		FileSource node = root.getChild("node");
-		assertTrue(node.mkdirs());
+		FileSource store = root.getChild("node");
+		assertTrue(store.mkdirs());
+		FileSource sub = store.getChild("text");
+		assertTrue(sub.mkdirs());
+		write(sub.getChild("motd.txt"), "In the store\n");
+		// a leading slash is still inside the DataStore
+		write(store.getChild(IrcNode.SETTINGS_FILE), "name=irc.example.net\nmotd=/text/motd.txt\n");
+		IrcServer s = startIn(store, new Properties());
+		assertEquals(List.of("In the store"), s.getNode().getMotd());
+	}
+
+	@Test
+	void motdFileSourceUrlIsUsedAsItIs(@TempDir Path dir) throws IOException {
+		FileSource root = folder(dir);
+		FileSource store = root.getChild("node");
+		assertTrue(store.mkdirs());
 		FileSource motd = root.getChild("shared-motd.txt");
 		write(motd, "Shared message\n");
-		write(node.getChild(IrcNode.SETTINGS_FILE), "name=irc.example.net\nmotd="+motd.getAbsolutePath().replace("\\", "\\\\")+"\n");
-		IrcNode n = IrcNode.open(node.getAbsolutePath());
-		assertEquals(List.of("Shared message"), n.getMotd());
-		assertTrue(n == IrcNode.open(node.getAbsolutePath()));
+		String url = "filesource:"+motd.getAbsolutePath().replace('\\', '/')+"?sourcetype="+FileSourceFactory.getDefaultFactory().getTypeId();
+		write(store.getChild(IrcNode.SETTINGS_FILE), "name=irc.example.net\nmotd="+url.replace("\\", "\\\\")+"\n");
+		IrcServer s = startIn(store, new Properties());
+		assertEquals(List.of("Shared message"), s.getNode().getMotd());
 	}
 
 	@Test
 	void missingNodeFolderOrFile(@TempDir Path dir) throws IOException {
 		FileSource root = folder(dir);
-		assertThrows(IOException.class, () -> IrcNode.open(root.getChild("none").getAbsolutePath()));
+		assertThrows(IOException.class, () -> IrcNode.open(root.getChild("none"), null));
 		// a folder without node.properties
-		IOException e = assertThrows(IOException.class, () -> IrcNode.open(root.getAbsolutePath()));
+		IOException e = assertThrows(IOException.class, () -> IrcNode.open(root, null));
 		assertTrue(e.getMessage().contains(IrcNode.SETTINGS_FILE), e.getMessage());
+		IOException e2 = assertThrows(IOException.class, () -> startIn(root, new Properties()));
+		assertTrue(e2.getMessage().contains(IrcNode.SETTINGS_FILE), e2.getMessage());
+	}
+
+	@Test
+	void versionComesFromBuildInfo() throws IOException {
+		String v = new IrcNode(nodeSettings()).getVersion();
+		assertTrue(v.startsWith("parley-irc-"), v);
+		assertFalse(v.contains("null"), v);
 	}
 
 	@Test
@@ -331,7 +409,7 @@ class RegistrationTest extends ServerTestBase {
 		// D37: a misspelled name is reported (and logged as a warning naming the file), not silently ignored
 		FileSource node = folder(dir);
 		write(node.getChild(IrcNode.SETTINGS_FILE), "name=irc.example.net\nnickLenght=16\npingInterval=30s\nmotdFile=motd.txt\n");
-		IrcNode n = IrcNode.open(node.getAbsolutePath());
+		IrcNode n = IrcNode.open(node, null);
 		assertEquals(List.of("motdFile", "nickLenght"), n.getUnknownSettings());
 		assertEquals(9, n.getNickLength());
 		assertEquals(30_000, n.getPingInterval());

@@ -33,40 +33,47 @@ import java.util.Locale;
 
 import us.bringardner.parley.files.credentials.CredentialRef;
 import us.bringardner.parley.files.credentials.CredentialRequest;
+import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.files.credentials.Credentials;
 import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.net.nio.NioServer;
 
 /**
- * One IRC listener: a port, plain or TLS, serving the clients of an {@link IrcNode} (decisions
- * D6, D17). Built on parley-net's {@link NioServer}: each connection gets a {@link ClientSession}
- * and its input is split into messages by {@link IrcMessage#newDecoder()}.
+ * An IRC server: a Parley server on one port, serving the clients of an {@link IrcNode} (decisions
+ * D6, D17, D45). Like any Parley server, several can run in one deployment, each on its own port
+ * with its own settings; TLS is one of those settings. Built on parley-net's {@link NioServer}: each
+ * connection gets a {@link ClientSession} and its input is split into messages by
+ * {@link IrcMessage#newDecoder()}.
  * <p>
- * Settings, under the listener's prefix ({@value #PROPERTY_PREFIX} by default):
+ * All the server's storage is in its DataStore (the {@code dataStore} setting, or
+ * {@link #setDataStore}): the IRC node's folder is the DataStore, with the node's
+ * {@value IrcNode#SETTINGS_FILE} at its root. Servers given the same DataStore share one node. A
+ * server without a DataStore needs {@link #setNode(IrcNode)} to give it the node.
+ * <p>
+ * Settings, under the server's prefix ({@value #PROPERTY_PREFIX} by default):
  * <ul>
  * <li>{@code port}: default {@value #DEFAULT_PORT} (decision D18)</li>
- * <li>{@code node}: the node's folder, holding its {@value IrcNode#SETTINGS_FILE}; required
- *     unless {@link #setNode(IrcNode)} gives the node (decisions D19, D39)</li>
  * <li>{@code password}: where the connection password PASS must give is kept, a reference
  *     ({@code @keychain:...}, {@code @file:...}, {@code @env:...}), never the password itself: a
- *     plain value stops the listener from starting. None: PASS is accepted and ignored
+ *     plain value stops the server from starting. None: PASS is accepted and ignored
  *     (decisions D21, D36)</li>
  * <li>{@code numeric005}: {@code isupport} (the default) sends RPL_ISUPPORT after registering;
  *     {@code bounce} keeps 005 for RFC 2812's RPL_BOUNCE (decisions D4, D11)</li>
  * </ul>
- * plus the settings of every parley-net server (bindAddress, maxConnections,
+ * plus the settings of every parley-net server (dataStore, bindAddress, maxConnections,
  * maxConnectionsPerClient, allowedClients ...).
  * <p>
  * IRC clients don't log in, so the server's loginTimeLimit doesn't apply; the node's
- * registrationTimeout does instead.
+ * registrationTimeout does instead. A wrong PASS is a refused login to the framework
+ * ({@code refuseLogin}), so repeated failures from one address are slowed and banned as they are
+ * for every other Parley server.
  *
  * @author Tony Bringardner
  */
 public class IrcServer extends NioServer {
 
-	/** The prefix of a plain listener's settings (parley.irc.port ...) */
+	/** The default prefix of the settings (parley.irc.port ...) */
 	public static final String PROPERTY_PREFIX = "parley.irc";
-	public static final String PROPERTY_NODE = "node";
 	public static final String PROPERTY_PASSWORD = "password";
 	public static final String PROPERTY_NUMERIC_005 = "numeric005";
 	public static final String NUMERIC_005_ISUPPORT = "isupport";
@@ -80,13 +87,13 @@ public class IrcServer extends NioServer {
 	private volatile byte[] password;
 	private volatile boolean isupport = true;
 
-	/** A plain listener with the {@value #PROPERTY_PREFIX} settings */
+	/** A server with the {@value #PROPERTY_PREFIX} settings */
 	public IrcServer() {
 		this(PROPERTY_PREFIX, DEFAULT_PORT);
 	}
 
 	/**
-	 * @param prefix the prefix of this listener's settings, e.g. parley.irc
+	 * @param prefix the prefix of this server's settings, e.g. parley.irc
 	 * @param defaultPort the port when {@code <prefix>.port} isn't set
 	 */
 	public IrcServer(String prefix, int defaultPort) {
@@ -104,38 +111,33 @@ public class IrcServer extends NioServer {
 	}
 
 	/**
-	 * Find the node and read this listener's settings, then start.
-	 * @throws IOException if they are wrong, or the server doesn't start
+	 * Once the framework has made the DataStore: find the node in it and read this server's
+	 * settings. A problem with them stops the server, with the reason.
 	 */
 	@Override
-	public void startAndWait(long timeoutMillis) throws IOException {
-		prepare();
-		super.startAndWait(timeoutMillis);
-	}
-
-	/**
-	 * Find the node and read this listener's settings, then start; a problem with them is logged
-	 * and the server doesn't start.
-	 */
-	@Override
-	public synchronized void start() {
+	protected Throwable prepareToStart() {
+		Throwable ret = super.prepareToStart();
+		if( ret != null ) {
+			return ret;
+		}
 		try {
 			prepare();
+			return null;
 		} catch (IOException e) {
 			logError("Server "+getName()+" not started: "+e.getMessage(), e);
-			return;
+			return e;
 		}
-		super.start();
 	}
 
 	private synchronized void prepare() throws IOException {
 		IrcNode n = node;
 		if( n == null ) {
-			String location = getProperty(propertyName(PROPERTY_NODE));
-			if( location == null || location.trim().isEmpty() ) {
-				throw new IOException(propertyName(PROPERTY_NODE)+" isn't set: it names the IRC node's folder");
+			FileSource store = getDataStore();
+			if( store == null ) {
+				throw new IOException("Server "+getName()+" has no data store: set "+propertyName(PROPERTY_DATA_STORE)
+						+" to the IRC node's folder, which holds its "+IrcNode.SETTINGS_FILE);
 			}
-			n = IrcNode.open(location.trim());
+			n = IrcNode.open(store, this::resolveInDataStore);
 			node = n;
 		}
 		String mode = getProperty(propertyName(PROPERTY_NUMERIC_005), NUMERIC_005_ISUPPORT).trim().toLowerCase(Locale.ROOT);
@@ -169,12 +171,12 @@ public class IrcServer extends NioServer {
 		}
 	}
 
-	/** @return the node this listener serves, null before it is set or the server starts */
+	/** @return the node this server serves, null before it is set or the server starts */
 	public IrcNode getNode() {
 		return node;
 	}
 
-	/** @param node the node to serve, instead of the one {@code <prefix>.node} names */
+	/** @param node the node to serve, instead of the one in the DataStore */
 	public void setNode(IrcNode node) {
 		this.node = node;
 	}
@@ -189,7 +191,7 @@ public class IrcServer extends NioServer {
 		return password != null;
 	}
 
-	/** @return true if the password PASS gave is this listener's (always true when there is none) */
+	/** @return true if the password PASS gave is this server's (always true when there is none) */
 	boolean checkPassword(String given) {
 		byte[] p = password;
 		if( p == null ) {

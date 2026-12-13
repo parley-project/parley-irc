@@ -38,10 +38,11 @@ import java.util.function.Predicate;
 
 import org.junit.jupiter.api.AfterEach;
 
+import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.irc.protocol.IrcMessage;
 
 /**
- * Starts IRC listeners on free ports and talks to them as a plain socket client would.
+ * Starts IRC servers on free ports and talks to them as a plain socket client would.
  */
 abstract class ServerTestBase {
 
@@ -60,15 +61,28 @@ abstract class ServerTestBase {
 		return start(new IrcNode(node), new Properties());
 	}
 
-	protected IrcServer start(IrcNode node, Properties listener) throws IOException {
-		for (String n : listener.stringPropertyNames()) {
-			System.setProperty(n, listener.getProperty(n));
+	protected IrcServer start(IrcNode node, Properties serverSettings) throws IOException {
+		for (String n : serverSettings.stringPropertyNames()) {
+			System.setProperty(n, serverSettings.getProperty(n));
 			setHere.add(n);
 		}
 		IrcServer s = new IrcServer(IrcServer.PROPERTY_PREFIX, 0);
 		if( node != null ) {
 			s.setNode(node);
 		}
+		servers.add(s);
+		s.startAndWait(5000);
+		return s;
+	}
+
+	/** A server whose DataStore is the node's folder (decision D45); {@code settings} are its settings */
+	protected IrcServer startIn(FileSource store, Properties settings) throws IOException {
+		for (String n : settings.stringPropertyNames()) {
+			System.setProperty(n, settings.getProperty(n));
+			setHere.add(n);
+		}
+		IrcServer s = new IrcServer(IrcServer.PROPERTY_PREFIX, 0);
+		s.setDataStore(store);
 		servers.add(s);
 		s.startAndWait(5000);
 		return s;
@@ -103,7 +117,7 @@ abstract class ServerTestBase {
 		setHere.clear();
 	}
 
-	/** The system properties a listener's settings were put in */
+	/** The system properties a serverSettings's settings were put in */
 	private final java.util.Set<String> setHere = new java.util.HashSet<>();
 
 	static class TestClient {

@@ -13,12 +13,12 @@ It is being built in stages, newest RFCs first:
 
 **Status:** the shared protocol package (stage 0), the server's registration (stage 1, step a),
 and channels and messages (step b). Queries and operator commands, the client and the TLS
-listener come next.
+TLS come next.
 
 | Package | What it holds |
 |---|---|
 | `us.bringardner.parley.irc.protocol` | Messages and prefixes, numeric replies, the line decoder, case mapping, wildcard masks, name syntax |
-| `us.bringardner.parley.irc.server` | The server: the node, its listeners, client sessions, users and channels |
+| `us.bringardner.parley.irc.server` | The server: the node, its servers, client sessions, users and channels |
 
 ## The protocol package
 
@@ -51,19 +51,21 @@ reply.toLine();                // ":irc.example.net 401 tony bob :No such nick/c
 ## The server
 
 An `IrcNode` is what RFC 2812 calls a server: its name, its users and (soon) its channels. Each
-`IrcServer` is one listener on parley-net's `NioServer`, serving a node; a plain and a TLS
-listener in one JVM share the node, so a nickname taken on one is taken on the other.
+`IrcServer` is a Parley server on parley-net's `NioServer`, like `SmtpServer`: a deployment may run
+several, each on its own port with its own settings, and TLS is one of those settings. Servers in
+one JVM that are given the same DataStore share the node, so a nickname taken on one is taken on
+the other.
 
-A node lives in a folder of its own, which each listener names. Its settings are in
-`node.properties` inside that folder; the other files it keeps (the MOTD now) are reached from
-there. Paths are FileSources from the default factory, used as local files would be.
+All of a server's storage is in its DataStore (the `dataStore` setting, a path or a `filesource:`
+URL): the node's folder is the DataStore, and its settings are in `node.properties` at its root.
+The other files the node keeps (the MOTD now) are named by its settings.
 
 ```properties
 # node.properties, in the node's folder (names have no prefix here)
 name=irc.example.net
 description=Parley IRC
 network=ParleyNet
-# a relative path is in the node's folder; an absolute one is used as it is
+# a path inside the DataStore, or a filesource: URL used as it is
 motd=motd.txt
 nickLength=9
 registrationTimeout=60s
@@ -82,12 +84,12 @@ A name the node doesn't know (a misspelling such as `nickLenght`) is logged as a
 the file, and ignored; `IrcNode.getUnknownSettings()` lists them.
 
 ```properties
-# the listener's settings
+# the server's settings
 parley.irc.port=6667
 # the node's folder, holding node.properties
-parley.irc.node=/etc/parley/irc
+parley.irc.dataStore=/etc/parley/irc
 # optional: where the password PASS must give is kept (@keychain:, @file:, @env:);
-# never the password itself: a plain value stops the listener from starting
+# never the password itself: a plain value stops the server from starting
 parley.irc.password=@keychain:parley/irc
 # isupport (default) sends RPL_ISUPPORT; bounce keeps 005 for RFC 2812's RPL_BOUNCE
 parley.irc.numeric005=isupport
@@ -98,7 +100,11 @@ IrcServer server = new IrcServer();      // reads parley.irc.*
 server.startAndWait(5000);
 ```
 
-A client registers with NICK and USER (and PASS first when the listener has a password); USER
+A wrong PASS is a refused login to the framework (`refuseLogin`): the reply is delayed by
+`loginFailureDelay`, and an address that keeps failing is banned (`loginBanFailures`), as for every
+other Parley server. The server then sends 464 and closes the link.
+
+A client registers with NICK and USER (and PASS first when the server has a password); USER
 takes RFC 2812's form (`USER tb 8 * :Tony B`, where 8 sets +i and 4 sets +w) or RFC 1459's
 (`USER tb host server :Tony B`). The server then sends 001-004, 005, the LUSERS replies and the
 MOTD (or 422). It answers PING, LUSERS, MOTD and MODE for the user's own modes (`i`, `w`, `s`,
