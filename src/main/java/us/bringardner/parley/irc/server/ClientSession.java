@@ -48,7 +48,8 @@ import us.bringardner.parley.net.nio.INioHandler;
 /**
  * One client connection (decision D17): registration (PASS, NICK, USER, RFC 2812 section 3.1),
  * the welcome replies, and the commands of stage 1 step (a): QUIT, PING, PONG, MOTD, LUSERS and
- * MODE for user modes. Step (b)'s channels and messages are {@link ChannelCommands}. Any other
+ * MODE for user modes. Step (b)'s channels and messages are {@link ChannelCommands}, step (c)'s
+ * queries are {@link QueryCommands}. Any other
  * command gets 421 ERR_UNKNOWNCOMMAND (CAP too, decision D8).
  * <p>
  * A user's NICK, and their QUIT (or any other end of the connection), go to everyone on their
@@ -70,7 +71,8 @@ public class ClientSession implements INioHandler {
 	private static final List<String> BEFORE_REGISTRATION = java.util.Arrays.asList("PASS", "NICK", "USER", "QUIT", "PING", "PONG");
 	/** The commands of later steps: before registering they get 451, after it 421 until they are built */
 	private static final List<String> KNOWN = java.util.Arrays.asList("MOTD", "LUSERS", "MODE",
-			"JOIN", "PART", "TOPIC", "NAMES", "LIST", "INVITE", "KICK", "PRIVMSG", "NOTICE");
+			"JOIN", "PART", "TOPIC", "NAMES", "LIST", "INVITE", "KICK", "PRIVMSG", "NOTICE",
+			"AWAY", "ISON", "USERHOST", "WHO", "WHOIS", "WHOWAS", "VERSION", "TIME", "ADMIN", "INFO", "STATS", "WALLOPS");
 	private static final DateTimeFormatter CREATED = DateTimeFormatter.ofPattern("EEE MMM d yyyy 'at' HH:mm:ss 'UTC'", Locale.ROOT).withZone(ZoneOffset.UTC);
 
 	private final IrcServer server;
@@ -82,6 +84,9 @@ public class ClientSession implements INioHandler {
 	private volatile boolean closing;
 	private volatile String quitReason;
 	private ChannelCommands channels;
+	private QueryCommands queries;
+	// Set once the user has gone into the node's WHOWAS history
+	private boolean remembered;
 
 	// Registration
 	private String password;
@@ -110,6 +115,7 @@ public class ClientSession implements INioHandler {
 		this.connection = connection;
 		this.node = server.getNode();
 		this.channels = new ChannelCommands(this, node);
+		this.queries = new QueryCommands(this, node);
 		this.host = hostOf(connection.getRemoteAddress());
 		node.connectionOpened();
 		countedUnregistered = true;
@@ -242,6 +248,7 @@ public class ClientSession implements INioHandler {
 		if( u != null ) {
 			// QUIT went out when the link was closed; this covers a connection that just ended
 			ChannelCommands.quit(u, quitReason == null ? "Connection closed" : quitReason);
+			remember(u);
 		}
 		n.releaseNick(this, nick);
 	}
@@ -281,6 +288,7 @@ public class ClientSession implements INioHandler {
 			}
 			return;
 		}
+		node.countCommand(cmd, msg.toBytes().remaining());
 		switch (cmd) {
 			case "PASS":   pass(msg); break;
 			case "NICK":   nick(msg); break;
@@ -300,6 +308,18 @@ public class ClientSession implements INioHandler {
 			case "KICK":   channels.kick(msg); break;
 			case "PRIVMSG": channels.message(msg, false); break;
 			case "NOTICE": channels.message(msg, true); break;
+			case "AWAY":   queries.away(msg); break;
+			case "ISON":   queries.ison(msg); break;
+			case "USERHOST": queries.userhost(msg); break;
+			case "WHO":    queries.who(msg); break;
+			case "WHOIS":  queries.whois(msg); break;
+			case "WHOWAS": queries.whowas(msg); break;
+			case "VERSION": queries.version(msg); break;
+			case "TIME":   queries.time(msg); break;
+			case "ADMIN":  queries.admin(msg); break;
+			case "INFO":   queries.info(msg); break;
+			case "STATS":  queries.stats(msg); break;
+			case "WALLOPS": queries.wallops(msg); break;
 			default:       unknown(cmd); break;
 		}
 	}
@@ -354,6 +374,7 @@ public class ClientSession implements INioHandler {
 		nick = n;
 		if( u != null ) {
 			Prefix from = u.getPrefix();
+			node.remember(u.getNickname(), u.getUser(), u.getHost(), u.getRealName());
 			u.setNickname(n);
 			ChannelCommands.nickChanged(u, IrcMessage.of(from, "NICK", java.util.Collections.singletonList(n)));
 		} else {
@@ -427,16 +448,21 @@ public class ClientSession implements INioHandler {
 		numeric(Numeric.RPL_YOURHOST, "Your host is "+name+", running version "+version);
 		numeric(Numeric.RPL_CREATED, "This server was created "+CREATED.format(Instant.ofEpochMilli(node.getCreated())));
 		numeric(Numeric.RPL_MYINFO, name, version, IrcNode.USER_MODES, IrcNode.CHANNEL_MODES);
+		sendIsupport();
+		sendLusers();
+		sendMotd();
+		if( !u.getModes().equals("+") ) {
+			send(IrcMessage.of(u.getPrefix(), "MODE", java.util.Arrays.asList(u.getNickname(), u.getModes())));
+		}
+	}
+
+	/** RPL_ISUPPORT, unless this server's 005 is RPL_BOUNCE (decisions D4, D28) */
+	void sendIsupport() {
 		if( server.isIsupport() ) {
 			for (List<String> tokens : isupportLines()) {
 				tokens.add("are supported by this server");
 				numeric(Numeric.RPL_ISUPPORT, tokens.toArray(new String[0]));
 			}
-		}
-		sendLusers();
-		sendMotd();
-		if( !u.getModes().equals("+") ) {
-			send(IrcMessage.of(u.getPrefix(), "MODE", java.util.Arrays.asList(u.getNickname(), u.getModes())));
 		}
 	}
 
@@ -609,6 +635,14 @@ public class ClientSession implements INioHandler {
 		return node.getCaseMapping().equals(name, node.getName()) || Masks.matches(name, node.getName(), node.getCaseMapping());
 	}
 
+	// Put the user in the node's WHOWAS history, once
+	private void remember(IrcUser u) {
+		if( !remembered ) {
+			remembered = true;
+			node.remember(u.getNickname(), u.getUser(), u.getHost(), u.getRealName());
+		}
+	}
+
 	// ------------------------------------------------------------------ sending
 
 	/** Send a numeric reply to this client: {@code :server NNN nick params...} */
@@ -652,6 +686,7 @@ public class ClientSession implements INioHandler {
 		IrcUser u = user;
 		if( u != null ) {
 			ChannelCommands.quit(u, reason);
+			remember(u);
 		}
 		// The nickname is free at once, not when the socket has finished closing
 		node.releaseNick(this, nick);

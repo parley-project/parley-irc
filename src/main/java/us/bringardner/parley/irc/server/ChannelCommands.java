@@ -641,6 +641,7 @@ class ChannelCommands {
 			return;
 		}
 		IrcUser u = me();
+		u.touch();
 		String text = msg.getParam(1);
 		for (String target : new LinkedHashSet<String>(split(msg.getParam(0)))) {
 			if( IrcSyntax.looksLikeChannel(target) ) {
@@ -674,6 +675,10 @@ class ChannelCommands {
 					continue;
 				}
 				to.getSession().send(IrcMessage.of(u.getPrefix(), cmd, Arrays.asList(to.getNickname(), text)));
+				if( !notice && to.isAway() ) {
+					// RFC 2812 section 4.1: the sender is told the user is away
+					numeric(Numeric.RPL_AWAY, to.getNickname(), to.getAwayMessage());
+				}
 			}
 		}
 	}

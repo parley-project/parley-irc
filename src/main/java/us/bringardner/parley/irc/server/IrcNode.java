@@ -74,6 +74,9 @@ import us.bringardner.parley.irc.protocol.Prefix;
  * <li>{@code maxSendQueue}: bytes waiting to be sent to a client before it is dropped
  *     (default 1048576)</li>
  * <li>{@code maxChannels}: the most channels a user may be on at once (default 10)</li>
+ * <li>{@code whowasSize}: how many departed nicknames WHOWAS remembers (default 100; 0 turns it off)</li>
+ * <li>{@code adminLocation1}, {@code adminLocation2}, {@code adminEmail}: what ADMIN shows
+ *     (none set: 423 ERR_NOADMININFO)</li>
  * </ul>
  * Durations carry their unit (250ms, 30s, 5m, 1h); a bare number is milliseconds. The settings
  * are read once, when the node is made. A name the node doesn't know is logged as a warning, naming
@@ -99,6 +102,10 @@ public class IrcNode extends BaseObject {
 	public static final String PROPERTY_FLOOD_LIMIT = "floodLimit";
 	public static final String PROPERTY_MAX_SEND_QUEUE = "maxSendQueue";
 	public static final String PROPERTY_MAX_CHANNELS = "maxChannels";
+	public static final String PROPERTY_WHOWAS_SIZE = "whowasSize";
+	public static final String PROPERTY_ADMIN_LOCATION_1 = "adminLocation1";
+	public static final String PROPERTY_ADMIN_LOCATION_2 = "adminLocation2";
+	public static final String PROPERTY_ADMIN_EMAIL = "adminEmail";
 
 	/** The node's settings file, in its folder (decisions D39, D42) */
 	public static final String SETTINGS_FILE = "node.properties";
@@ -107,7 +114,8 @@ public class IrcNode extends BaseObject {
 	public static final Set<String> KNOWN_SETTINGS = Collections.unmodifiableSet(new LinkedHashSet<String>(Arrays.asList(
 			PROPERTY_NAME, PROPERTY_DESCRIPTION, PROPERTY_NETWORK, PROPERTY_MOTD, PROPERTY_NICK_LENGTH,
 			PROPERTY_REGISTRATION_TIMEOUT, PROPERTY_PING_INTERVAL, PROPERTY_PING_TIMEOUT,
-			PROPERTY_FLOOD_PENALTY, PROPERTY_FLOOD_LIMIT, PROPERTY_MAX_SEND_QUEUE, PROPERTY_MAX_CHANNELS)));
+			PROPERTY_FLOOD_PENALTY, PROPERTY_FLOOD_LIMIT, PROPERTY_MAX_SEND_QUEUE, PROPERTY_MAX_CHANNELS,
+			PROPERTY_WHOWAS_SIZE, PROPERTY_ADMIN_LOCATION_1, PROPERTY_ADMIN_LOCATION_2, PROPERTY_ADMIN_EMAIL)));
 
 	public static final long DEFAULT_REGISTRATION_TIMEOUT = 60_000;
 	public static final long DEFAULT_PING_INTERVAL = 120_000;
@@ -119,6 +127,8 @@ public class IrcNode extends BaseObject {
 	public static final int DEFAULT_MAX_SEND_QUEUE = 1024*1024;
 	/** The most channels a user may be on at once (sent as CHANLIMIT) */
 	public static final int DEFAULT_MAX_CHANNELS = 10;
+	/** How many departed nicknames WHOWAS remembers */
+	public static final int DEFAULT_WHOWAS_SIZE = 100;
 	/** The user modes this server knows (RFC 2812 section 3.1.5) */
 	public static final String USER_MODES = "aiwroOs";
 	/** The channel modes of stage 1 (RFC 2811 section 4) */
@@ -155,6 +165,28 @@ public class IrcNode extends BaseObject {
 	private final long floodLimit;
 	private final int maxSendQueue;
 	private final int maxChannels;
+	private final int whowasSize;
+
+	/** A nickname that was in use: what WHOWAS answers (RFC 2812 section 3.6.3) */
+	static final class PastUser {
+		final String nick;
+		final String user;
+		final String host;
+		final String realName;
+		final long left = System.currentTimeMillis();
+
+		PastUser(String nick, String user, String host, String realName) {
+			this.nick = nick;
+			this.user = user;
+			this.host = host;
+			this.realName = realName;
+		}
+	}
+
+	// Newest first, at most whowasSize
+	private final java.util.ArrayDeque<PastUser> history = new java.util.ArrayDeque<PastUser>();
+	// What STATS m shows: for each command the times it was used and the bytes it came in
+	private final ConcurrentHashMap<String, long[]> commandCounts = new ConcurrentHashMap<String, long[]>();
 
 	// Nicknames in use, registered or not, by their case-folded form
 	private final ConcurrentHashMap<String, ClientSession> nicks = new ConcurrentHashMap<String, ClientSession>();
@@ -212,6 +244,7 @@ public class IrcNode extends BaseObject {
 		floodLimit = Math.max(0, getDuration(PROPERTY_FLOOD_LIMIT, DEFAULT_FLOOD_LIMIT));
 		maxSendQueue = getIntProperty(PROPERTY_MAX_SEND_QUEUE, DEFAULT_MAX_SEND_QUEUE);
 		maxChannels = Math.max(1, getIntProperty(PROPERTY_MAX_CHANNELS, DEFAULT_MAX_CHANNELS));
+		whowasSize = Math.max(0, getIntProperty(PROPERTY_WHOWAS_SIZE, DEFAULT_WHOWAS_SIZE));
 		motd = readMotd();
 	}
 
@@ -376,6 +409,68 @@ public class IrcNode extends BaseObject {
 
 	public int getMaxChannels() {
 		return maxChannels;
+	}
+
+	public int getWhowasSize() {
+		return whowasSize;
+	}
+
+	/** @return the setting's text (adminLocation1, adminLocation2, adminEmail), or null if none */
+	String getAdminLine(String setting) {
+		String v = getProperty(setting);
+		return v == null || v.trim().isEmpty() ? null : v.trim();
+	}
+
+	// ------------------------------------------------------------------ WHOWAS and STATS m
+
+	/** Remember a nickname that is no longer in use (it changed, or its user left) */
+	void remember(String nick, String user, String host, String realName) {
+		if( whowasSize == 0 ) {
+			return;
+		}
+		synchronized (history) {
+			history.addFirst(new PastUser(nick, user, host, realName));
+			while( history.size() > whowasSize ) {
+				history.removeLast();
+			}
+		}
+	}
+
+	/** @return what is remembered of a nickname (any case), newest first, at most max (all if max is 0 or less) */
+	List<PastUser> history(String nick, int max) {
+		List<PastUser> ret = new ArrayList<PastUser>();
+		synchronized (history) {
+			for (PastUser p : history) {
+				if( caseMapping.equals(p.nick, nick) ) {
+					ret.add(p);
+					if( max > 0 && ret.size() >= max ) {
+						break;
+					}
+				}
+			}
+		}
+		return ret;
+	}
+
+	/** Count a command a client sent, for STATS m */
+	void countCommand(String command, int bytes) {
+		long[] c = commandCounts.computeIfAbsent(command, k -> new long[2]);
+		synchronized (c) {
+			c[0]++;
+			c[1] += bytes;
+		}
+	}
+
+	/** @return command, times used and bytes, sorted by command */
+	List<Object[]> commandStats() {
+		List<Object[]> ret = new ArrayList<Object[]>();
+		for (String cmd : new TreeSet<String>(commandCounts.keySet())) {
+			long[] c = commandCounts.get(cmd);
+			synchronized (c) {
+				ret.add(new Object[] {cmd, c[0], c[1]});
+			}
+		}
+		return ret;
 	}
 
 	// ------------------------------------------------------------------ MOTD

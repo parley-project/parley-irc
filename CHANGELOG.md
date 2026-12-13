@@ -35,3 +35,10 @@
   to channels and users (RFC 2812 sections 3.2 and 3.3). A user's NICK and QUIT go to everyone on
   their channels. The node's `maxChannels` setting (default 10, sent as `CHANLIMIT`); 005 also
   sends `MODES=3`. A closed link frees its nickname at once.
+- **The server, stage 1 step (c), queries** (`QueryCommands`, decision D47): AWAY (user mode `a`;
+  a PRIVMSG to an away user gets RPL_AWAY), ISON, USERHOST, WHO (channel, mask, `o`; invisible
+  users only to those who share a channel), WHOIS (with the idle time and sign-on time; secret and
+  private channels only to members), WHOWAS (the node's `whowasSize` setting, default 100),
+  VERSION (followed by 005 when the server sends RPL_ISUPPORT), TIME, ADMIN (`adminLocation1`,
+  `adminLocation2`, `adminEmail`; 423 when none is set), INFO, STATS (`l`, `m`, `o`, `u`) and
+  WALLOPS (operators only, to users with mode `w`).

@@ -12,8 +12,9 @@ It is being built in stages, newest RFCs first:
 4. RFC 1459, checked requirement by requirement; where the RFCs differ, the most recent one is followed
 
 **Status:** the shared protocol package (stage 0), the server's registration (stage 1, step a),
-and channels and messages (step b). Queries and operator commands, the client and the TLS
-TLS come next.
+channels and messages (step b), and the query commands (step c, first part: AWAY, ISON, USERHOST,
+WHO, WHOIS, WHOWAS, VERSION, TIME, ADMIN, INFO, STATS and WALLOPS). OPER, KILL and the service
+commands, the client and TLS come next.
 
 | Package | What it holds |
 |---|---|
@@ -78,6 +79,12 @@ floodLimit=10s
 maxSendQueue=1048576
 # the most channels a user may be on at once (sent as CHANLIMIT)
 maxChannels=10
+# how many departed nicknames WHOWAS remembers (0 turns it off)
+whowasSize=100
+# what ADMIN shows: two lines about the location and a contact address; none set gives 423
+adminLocation1=Somewhere, USA
+adminLocation2=Machine room 1
+adminEmail=irc@example.net
 ```
 
 A name the node doesn't know (a misspelling such as `nickLenght`) is logged as a warning naming

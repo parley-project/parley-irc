@@ -47,6 +47,10 @@ public class IrcUser {
 	private final String realName;
 	private final long signOn = System.currentTimeMillis();
 	private volatile String nickname;
+	// The AWAY text; null when the user isn't away (user mode a is set with it)
+	private volatile String awayMessage;
+	// When the user last sent a PRIVMSG or NOTICE (System.currentTimeMillis() time), for WHOIS idle
+	private volatile long lastActive = signOn;
 	// Sorted, so "+iw" always reads the same way
 	private final Set<Character> modes = Collections.synchronizedSet(new TreeSet<Character>());
 	// The channels the user is on, in the order joined
@@ -87,6 +91,34 @@ public class IrcUser {
 	/** @return when the user registered (System.currentTimeMillis() time) */
 	public long getSignOn() {
 		return signOn;
+	}
+
+	/** @return the AWAY text, or null when the user isn't away */
+	public String getAwayMessage() {
+		return awayMessage;
+	}
+
+	public boolean isAway() {
+		return awayMessage != null;
+	}
+
+	/** Mark the user away with a text (user mode a), or back with null */
+	void setAway(String text) {
+		awayMessage = text;
+		if( text == null ) {
+			clearMode('a');
+		} else {
+			setMode('a');
+		}
+	}
+
+	/** @return when the user last sent a message to anyone (System.currentTimeMillis() time) */
+	public long getLastActive() {
+		return lastActive;
+	}
+
+	void touch() {
+		lastActive = System.currentTimeMillis();
 	}
 
 	/** @return {@code nick!user@host} */
