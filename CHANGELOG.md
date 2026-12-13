@@ -64,9 +64,7 @@
   registering, and the channels, topics and members it is on; TLS from the first byte with a host
   name check (`setSecure`, `setVerifyHostname`). `pirc` is a line oriented terminal client on it.
 - **The service, TLS and the settings list, stage 1 step (e)** (`IrcMain`; decisions D54 to D56):
-  `IrcMain` runs the server through `ServerMain.run`: the plain server (`parley.irc`, 6667) and, when
-  any `parley.ircs.*` setting is given, a TLS server (`parley.ircs`, 6697, secure unless told
-  otherwise). `META-INF/parley/settings.list` names the settings the module reads. The port setting
+  `IrcMain` runs the server through `ServerMain.run`: the server (`parley.irc`). `META-INF/parley/settings.list` names the settings the module reads. The port setting
   is now read when the server starts, so a settings file can give it (it was read when the server
   was made, before the file). `IrcClient.quit` waits for the server to close the link, so the
   server sees the QUIT text and not a dropped connection. The client's TLS is tested against a server
@@ -76,7 +74,6 @@
   into the jar, with `Pirc` as its main class, so `parley add pirc us.bringardner.parley:parley-irc`
   works, and `parley add ircd us.bringardner.parley:parley-irc us.bringardner.parley.irc.server.IrcMain`
   adds the server. (Decision D57.)
-- **IrcMain as the other servers' mains (D58, replacing the first D58)**: it makes both servers, the plain
-  one and the TLS one (always secure), and decides
-  nothing from System properties. Which run is for the launcher (`parley.servers`), as for POP3, IMAP and
-  SMTP. The server reads no setting before `prepareToStart`.
+- **One server (D60)**: `IrcMain` runs one server, `parley.irc`; TLS is its `secure` setting, not a second
+  server (`parley.ircs` and its 6697 default are gone). It decides nothing from System properties, and the
+  server reads no setting before `prepareToStart`. How the server is used is for the application that starts it.

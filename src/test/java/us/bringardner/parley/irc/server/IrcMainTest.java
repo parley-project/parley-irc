@@ -68,10 +68,10 @@ class IrcMainTest extends ServerTestBase {
 	void theSettingsListHasEveryNameTheCodeReads() throws IOException {
 		KnownSettings k = KnownSettings.load();
 		assertTrue(k.isKnown("parley.irc.numeric005"));
-		assertTrue(k.isKnown("parley.ircs.password"));
 		// the framework's names under our prefixes
 		assertTrue(k.isKnown("parley.irc.maxConnections"));
-		assertTrue(k.isKnown("parley.ircs.keyStoreName"));
+		assertTrue(k.isKnown("parley.irc.keyStoreName"));
+		assertFalse(k.isKnown("parley.ircs.password"));
 		assertFalse(k.isKnown("parley.irc.numeric05"));
 		assertEquals(List.of(), k.undeclared(KnownSettings.settingConstants(IrcServer.class)));
 		assertEquals(List.of(), k.undeclared(KnownSettings.settingConstants(IrcMain.class)));
@@ -100,38 +100,37 @@ class IrcMainTest extends ServerTestBase {
 		assertEquals(List.of(), k.undeclared(asked));
 	}
 
-	/** Both servers are made, as Pop3Server.main makes POP3 and POP3S; the launcher decides which run */
+	/** One server: TLS is its setting, not another server */
 	@Test
-	void bothServersAreMade() {
-		List<IrcServer> servers = IrcMain.servers();
-		assertEquals(2, servers.size());
-		assertFalse(servers.get(0).isSecure());
-		assertEquals(IrcServer.DEFAULT_PORT, servers.get(0).getPort());
-		assertEquals(IrcMain.TLS_PREFIX, servers.get(1).getPropertyPrefix());
-		assertTrue(servers.get(1).isSecure());
-		assertEquals(IrcMain.TLS_PORT, servers.get(1).getPort());
-		assertEquals("IRC server", IrcMain.services().get(0).name());
-		assertEquals("IRC server (TLS)", IrcMain.services().get(1).name());
+	void oneServerIsMadeAndItIsNotSecureUnlessItsSettingSaysSo() {
+		List<ServerMain.Service> services = IrcMain.services();
+		assertEquals(1, services.size());
+		assertEquals("IRC server", services.get(0).name());
+		IrcServer s = IrcMain.server();
+		assertEquals(IrcServer.PROPERTY_PREFIX, s.getPropertyPrefix());
+		assertEquals(IrcServer.DEFAULT_PORT, s.getPort());
+		assertFalse(s.isSecure());
 	}
 
-	/** With its key store the TLS server runs, secure */
+	/** The same server is secure when its secure setting is true, with its key store */
 	@Test
-	void theTlsServerRunsWithItsKeyStore() throws Exception {
-		property("parley.ircs.keyStoreName", "/test-keystore.p12");
-		property("parley.ircs.keyStoreType", "PKCS12");
-		property("parley.ircs.keyStorePassword", "changeit");
-		IrcServer tls = IrcMain.servers().get(1);
-		tls.setPort(0);
-		tls.setUserRegistry(registry());
-		tls.setNode(new IrcNode(nodeSettings()));
+	void theSameServerIsSecureWhenItsSettingSaysSo() throws Exception {
+		property("parley.irc.secure", "true");
+		property("parley.irc.keyStoreName", "/test-keystore.p12");
+		property("parley.irc.keyStoreType", "PKCS12");
+		property("parley.irc.keyStorePassword", "changeit");
+		IrcServer s = IrcMain.server();
+		s.setPort(0);
+		s.setUserRegistry(registry());
+		s.setNode(new IrcNode(nodeSettings()));
 		try {
-			ServerMain.Service service = ServerMain.service(tls, "IRC server (TLS)");
+			ServerMain.Service service = ServerMain.service(s, "IRC server");
 			service.startAndWait(5000);
 			assertTrue(service.port() > 0);
-			assertTrue(tls.isSecure());
+			assertTrue(s.isSecure());
 			service.stop(1000);
 		} finally {
-			tls.stop(1000, false);
+			s.stop(1000, false);
 		}
 	}
 

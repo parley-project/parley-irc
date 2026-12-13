@@ -2,10 +2,10 @@
 # format is described there). Add a name here when code here starts reading it. The node's own
 # settings (name, motd, floodPenalty ...) are in the node's node.properties, not here.
 
-# the servers: plain IRC (6667) and IRC over TLS (6697, RFC 7194)
+# the server (TLS is its secure setting); a deployment that runs more than one gives each its own
+# prefix and adds it here
 prefix parley.irc
-prefix parley.ircs
 
-# under each of them (IrcServer)
+# under it (IrcServer)
 <server>.password
 <server>.numeric005

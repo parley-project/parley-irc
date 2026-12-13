@@ -34,21 +34,16 @@ import us.bringardner.parley.net.server.ServerMain;
  * [settings files]}, through parley-net's {@link ServerMain#run}, so settings, start-up checks,
  * stopping on SIGTERM and exit codes are those of every Parley server.
  * <p>
- * It starts the server of {@value IrcServer#PROPERTY_PREFIX} (port 6667), and a second one for
- * IRC over TLS (RFC 7194) when any {@code parley.ircs.*} setting is given: that server is secure
- * unless {@code parley.ircs.secure} says otherwise, and listens on 6697 unless
- * {@code parley.ircs.port} says otherwise. Each has its own settings and DataStore; give them the
- * same {@code dataStore} to share one IRC node (decision D45). TLS is set up as for any Parley
- * server ({@code keyStoreName}, {@code keyStoreType}, {@code keyStorePassword}).
+ * It runs one server, {@value IrcServer#PROPERTY_PREFIX}: the same server with TLS or without, which
+ * is its {@code secure} setting (with {@code keyStoreName}, {@code keyStoreType} and
+ * {@code keyStorePassword}, as for any Parley server). Its port is 6667 unless {@code port} says
+ * otherwise (6697 for TLS, RFC 7194, is a setting too). How the server is used, and whether more than
+ * one runs (each with its own prefix, see {@link IrcServer#IrcServer(String, int)}), is for the
+ * application that starts it.
  *
  * @author Tony Bringardner
  */
 public final class IrcMain {
-
-	/** The prefix of the TLS server's settings */
-	public static final String TLS_PREFIX = "parley.ircs";
-	/** RFC 7194 section 1 */
-	public static final int TLS_PORT = 6697;
 
 	private IrcMain() {
 	}
@@ -57,28 +52,15 @@ public final class IrcMain {
 		ServerMain.run("IrcServer", args, IrcMain::services);
 	}
 
-	/**
-	 * The servers, made but not started: the plain one (parley.irc, 6667) and the TLS one (parley.ircs,
-	 * 6697), as Pop3Server.main makes POP3 and POP3S. Which run is for the launcher (parley.servers);
-	 * the TLS one refuses to start, saying why, while it has no key store.
-	 *
-	 * @return the plain server, then the TLS server
-	 */
-	static List<IrcServer> servers() {
-		List<IrcServer> ret = new ArrayList<IrcServer>();
-		ret.add(new IrcServer());
-		IrcServer tls = new IrcServer(TLS_PREFIX, TLS_PORT);
-		tls.setSecure(true);
-		ret.add(tls);
-		return ret;
+	/** The server, made but not started */
+	static IrcServer server() {
+		return new IrcServer();
 	}
 
-	/** The servers as {@link ServerMain} runs them */
+	/** The server as {@link ServerMain} runs it */
 	static List<ServerMain.Service> services() {
 		List<ServerMain.Service> ret = new ArrayList<ServerMain.Service>();
-		for (IrcServer s : servers()) {
-			ret.add(ServerMain.service(s, s.getPropertyPrefix().equals(TLS_PREFIX) ? "IRC server (TLS)" : "IRC server"));
-		}
+		ret.add(ServerMain.service(server(), "IRC server"));
 		return ret;
 	}
 }
