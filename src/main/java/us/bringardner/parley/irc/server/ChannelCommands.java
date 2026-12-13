@@ -125,7 +125,7 @@ class ChannelCommands {
 	private void join(String name, String key) {
 		IrcUser u = me();
 		char type = name.charAt(0);
-		if( (type != '#' && type != '&') || !IrcSyntax.isChannelName(name) ) {
+		if( (type != '#' && type != '&' && type != '+') || !IrcSyntax.isChannelName(name) ) {
 			numeric(Numeric.ERR_NOSUCHCHANNEL, name, "No such channel");
 			return;
 		}
@@ -231,6 +231,10 @@ class ChannelCommands {
 				params.add(ch.getName());
 				params.addAll(ch.modes(ch.isMember(u)));
 				numeric(Numeric.RPL_CHANNELMODEIS, params.toArray(new String[0]));
+				return;
+			}
+			if( ch.isModeless() ) {
+				numeric(Numeric.ERR_NOCHANMODES, ch.getName(), "Channel doesn't support modes");
 				return;
 			}
 			changeModes(ch, u, msg);
@@ -454,7 +458,8 @@ class ChannelCommands {
 				numeric(Numeric.ERR_NOTONCHANNEL, ch.getName(), "You're not on that channel");
 				return;
 			}
-			if( ch.hasFlag('t') && !ch.isOperator(u) ) {
+			if( ch.hasFlag('t') && !ch.isModeless() && !ch.isOperator(u) ) {
+				// (a '+' channel has t set and no operators: any member sets the topic, decision D64)
 				numeric(Numeric.ERR_CHANOPRIVSNEEDED, ch.getName(), "You're not channel operator");
 				return;
 			}

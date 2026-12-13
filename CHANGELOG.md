@@ -12,6 +12,10 @@
 
 ### Added
 
+- **Stage 2 step (b), `+` channels** (RFC 2811 sections 2.3 and 2.4.1; decision D64): a `+` channel has no channel
+  operators (nobody gets `@`, not even the first member) and supports no modes: every MODE change or list
+  query answers 477, and its mode is always `+t`. As `t` is set but nobody is an operator, any member
+  may change its topic (the RFC doesn't say who). `CHANTYPES` in 005 is `#&+`.
 - **Stage 2 step (a), the `e` and `I` lists** (RFC 2811 4.3.1 and 4.3.2; decisions D61 and D62): a channel's
   exception masks let a user past a ban (joining and speaking), and its invitation masks let a user into
   an invite-only channel. `MODE #chan e` and `MODE #chan I` list them (348/349 and 346/347), they are

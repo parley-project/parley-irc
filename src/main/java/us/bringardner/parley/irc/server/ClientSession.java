@@ -548,7 +548,7 @@ public class ClientSession implements INioHandler {
 	private List<List<String>> isupportLines() {
 		List<String> all = new ArrayList<String>();
 		all.add("CASEMAPPING="+node.getCaseMapping().getName());
-		all.add("CHANTYPES=#&");
+		all.add("CHANTYPES=#&+");
 		all.add("CHANLIMIT=#&:"+node.getMaxChannels());
 		all.add("PREFIX=(ov)@+");
 		all.add("CHANMODES=beI,k,l,imnpst");

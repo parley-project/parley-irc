@@ -87,6 +87,18 @@ public class IrcChannel {
 	IrcChannel(IrcNode node, String name) {
 		this.node = node;
 		this.name = name;
+		if( isModeless() ) {
+			// RFC 2811 section 2.3: all modes unset except t, which is set
+			flags.add('t');
+		}
+	}
+
+	/**
+	 * @return true for a '+' channel: it supports no channel modes (all unset except {@code t}) and has no
+	 *         channel operators (RFC 2811 sections 2.3 and 2.4.1)
+	 */
+	public boolean isModeless() {
+		return name.charAt(0) == '+';
 	}
 
 	public String getName() {
@@ -150,10 +162,10 @@ public class IrcChannel {
 		return ret;
 	}
 
-	/** Add a member (the first one becomes the channel's operator, RFC 2811 section 3.1) */
+	/** Add a member (the first one becomes the channel's operator, RFC 2811 section 3.1, but not on a '+' channel) */
 	synchronized void add(IrcUser u) {
 		Member m = new Member();
-		m.op = members.isEmpty();
+		m.op = members.isEmpty() && !isModeless();
 		members.put(u, m);
 		invited.remove(u);
 	}

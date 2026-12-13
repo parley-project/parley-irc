@@ -104,7 +104,7 @@ class ChannelsTest extends ServerTestBase {
 	void badChannelNames() throws IOException {
 		IrcServer s = start(nodeSettings());
 		TestClient c = register(s, "tony");
-		for (String bad : new String[] {"parley", "+modeless", "!ABCDEsafe", "#bell\u0007"}) {
+		for (String bad : new String[] {"parley", "!ABCDEsafe", "#bell\u0007"}) {
 			c.send("JOIN "+bad);
 			IrcMessage m = c.readUntil(x -> x.is("403")).get(0);
 			assertTrue(m.is("403"), bad+": "+m);
