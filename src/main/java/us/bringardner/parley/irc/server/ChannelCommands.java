@@ -150,7 +150,7 @@ class ChannelCommands {
 						numeric(Numeric.ERR_BANNEDFROMCHAN, ch.getName(), "Cannot join channel (+b)");
 						return;
 					}
-					if( ch.hasFlag('i') && !invited ) {
+					if( ch.hasFlag('i') && !invited && !ch.isInviteMasked(u) ) {
 						numeric(Numeric.ERR_INVITEONLYCHAN, ch.getName(), "Cannot join channel (+i)");
 						return;
 					}
@@ -241,7 +241,7 @@ class ChannelCommands {
 	private void changeModes(IrcChannel ch, IrcUser u, IrcMessage msg) {
 		boolean op = ch.isOperator(u);
 		boolean refused = false;
-		boolean listedBans = false;
+		java.util.Set<Character> listed = new java.util.HashSet<Character>();
 		int withParams = 0;
 		StringBuilder changes = new StringBuilder();
 		List<String> changeParams = new ArrayList<String>();
@@ -257,21 +257,17 @@ class ChannelCommands {
 				}
 				boolean adding = sign == '+';
 				String arg = null;
-				boolean takesArg = c == 'o' || c == 'v' || c == 'b' || c == 'k' || (c == 'l' && adding);
+				boolean takesArg = c == 'o' || c == 'v' || IrcChannel.LIST_MODES.indexOf(c) >= 0 || c == 'k' || (c == 'l' && adding);
 				if( takesArg && next < msg.getParamCount() ) {
 					arg = msg.getParam(next++);
 				}
-				if( c == 'b' && arg == null ) {
-					if( !listedBans ) {
-						listedBans = true;
-						for (String mask : ch.getBans()) {
-							numeric(Numeric.RPL_BANLIST, ch.getName(), mask);
-						}
-						numeric(Numeric.RPL_ENDOFBANLIST, ch.getName(), "End of channel ban list");
+				if( IrcChannel.LIST_MODES.indexOf(c) >= 0 && arg == null ) {
+					if( listed.add(c) ) {
+						listMasks(ch, c);
 					}
 					continue;
 				}
-				if( "biklmnopstv".indexOf(c) < 0 ) {
+				if( "beiIklmnopstv".indexOf(c) < 0 ) {
 					numeric(Numeric.ERR_UNKNOWNMODE, String.valueOf(c), "is unknown mode char to me for "+ch.getName());
 					continue;
 				}
@@ -315,6 +311,34 @@ class ChannelCommands {
 		}
 	}
 
+	/** The list of a channel's bans, exceptions or invitations, as the reply to MODE with no mask (RFC 2812 section 3.2.3) */
+	private void listMasks(IrcChannel ch, char mode) {
+		Numeric item;
+		Numeric end;
+		String what;
+		switch (mode) {
+			case 'e':
+				item = Numeric.RPL_EXCEPTLIST;
+				end = Numeric.RPL_ENDOFEXCEPTLIST;
+				what = "End of channel exception list";
+				break;
+			case 'I':
+				item = Numeric.RPL_INVITELIST;
+				end = Numeric.RPL_ENDOFINVITELIST;
+				what = "End of channel invite list";
+				break;
+			default:
+				item = Numeric.RPL_BANLIST;
+				end = Numeric.RPL_ENDOFBANLIST;
+				what = "End of channel ban list";
+				break;
+		}
+		for (String mask : ch.getList(mode)) {
+			numeric(item, ch.getName(), mask);
+		}
+		numeric(end, ch.getName(), what);
+	}
+
 	/**
 	 * Apply one mode change, the channel's lock held.
 	 * @return null if nothing changed, else the parameter to show with it ("" for none)
@@ -344,12 +368,14 @@ class ChannelCommands {
 				}
 				return target.getNickname();
 			}
-			case 'b': {
+			case 'b':
+			case 'e':
+			case 'I': {
 				String mask = IrcChannel.normalizeMask(arg);
 				if( adding ) {
-					return ch.addBan(mask) ? mask : null;
+					return ch.addMask(c, mask) ? mask : null;
 				}
-				return ch.removeBan(mask);
+				return ch.removeMask(c, mask);
 			}
 			case 'k':
 				if( adding ) {

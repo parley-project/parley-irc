@@ -551,7 +551,7 @@ public class ClientSession implements INioHandler {
 		all.add("CHANTYPES=#&");
 		all.add("CHANLIMIT=#&:"+node.getMaxChannels());
 		all.add("PREFIX=(ov)@+");
-		all.add("CHANMODES=b,k,l,imnpst");
+		all.add("CHANMODES=beI,k,l,imnpst");
 		all.add("CHANNELLEN="+IrcSyntax.MAX_CHANNEL_LENGTH);
 		all.add("MODES="+ChannelCommands.MAX_MODE_PARAMS);
 		all.add("NICKLEN="+node.getNickLength());

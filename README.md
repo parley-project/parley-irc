@@ -15,7 +15,7 @@ It is being built in stages, newest RFCs first:
 channels and messages (step b), and the query commands (step c, first part: AWAY, ISON, USERHOST,
 WHO, WHOIS, WHOWAS, VERSION, TIME, ADMIN, INFO, STATS and WALLOPS) and the operator commands OPER
 and KILL, the service commands (SERVICE, SQUERY and SERVLIST) and messages to server and host masks, and the client (step d): the `IrcClient` library and the
-terminal client `pirc`. TLS and the server's `main` come next.
+terminal client `pirc`, then TLS, the server's `main` and the launcher (step e), which finish stage 1. Stage 2 (RFC 2811 in full) has begun: the `e` and `I` lists.
 
 | Package | What it holds |
 |---|---|
@@ -135,6 +135,8 @@ NAMES, LIST, INVITE, KICK, PRIVMSG and NOTICE, and MODE for channels:
 |---|---|
 | `o` / `v` | channel operator / voice, given to a member by nickname |
 | `b` | ban mask (`nick` means `nick!*@*`); `MODE #chan b` lists them |
+| `e` | exception mask: a user who matches one is not held back by a ban (RFC 2811 4.3.1); `MODE #chan e` lists them |
+| `I` | invitation mask: a user who matches one may join an invite-only channel (RFC 2811 4.3.2); `MODE #chan I` lists them |
 | `k` / `l` | the key JOIN must give / the most members |
 | `i` | invite only: an operator's INVITE lets a user in |
 | `m` | moderated: only operators and voiced members speak |

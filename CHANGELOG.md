@@ -12,6 +12,10 @@
 
 ### Added
 
+- **Stage 2 step (a), the `e` and `I` lists** (RFC 2811 4.3.1 and 4.3.2; decisions D61 and D62): a channel's
+  exception masks let a user past a ban (joining and speaking), and its invitation masks let a user into
+  an invite-only channel. `MODE #chan e` and `MODE #chan I` list them (348/349 and 346/347), they are
+  set and removed by channel operators like bans, and 005 says `CHANMODES=beI,k,l,imnpst`.
 - **The protocol package** (`us.bringardner.parley.irc.protocol`), shared by the server, its
   server links and the client: `IrcMessage` and `Prefix` (RFC 2812 section 2.3.1), `Numeric`
   (every RFC 2812 reply, which includes RFC 1459's, and `RPL_ISUPPORT`), `IrcMessage.newDecoder()`

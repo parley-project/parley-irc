@@ -51,8 +51,10 @@ public class IrcChannel {
 
 	/** The modes that are flags, with no parameter */
 	public static final String FLAG_MODES = "imnpst";
-	/** The most bans a channel holds */
+	/** The most masks each of a channel's lists (bans, exceptions, invitations) holds */
 	public static final int MAX_BANS = 100;
+	/** The modes that hold a list of masks (RFC 2811 sections 4.3.1 to 4.3.3): ban, exception, invitation */
+	public static final String LIST_MODES = "beI";
 
 	/** What a member may do on the channel */
 	static final class Member {
@@ -71,6 +73,8 @@ public class IrcChannel {
 	private final LinkedHashMap<IrcUser, Member> members = new LinkedHashMap<IrcUser, Member>();
 	private final Set<Character> flags = new TreeSet<Character>();
 	private final List<String> bans = new ArrayList<String>();
+	private final List<String> exceptions = new ArrayList<String>();
+	private final List<String> invitations = new ArrayList<String>();
 	private final Set<IrcUser> invited = new HashSet<IrcUser>();
 	private String key;
 	private int limit;
@@ -232,43 +236,84 @@ public class IrcChannel {
 
 	// ------------------------------------------------------------------ bans and invitations
 
+	private List<String> list(char mode) {
+		switch (mode) {
+			case 'b':
+				return bans;
+			case 'e':
+				return exceptions;
+			case 'I':
+				return invitations;
+			default:
+				throw new IllegalArgumentException("not a list mode: "+mode);
+		}
+	}
+
+	/** @return the masks of the list b (bans), e (exceptions) or I (invitations), a copy */
+	public synchronized List<String> getList(char mode) {
+		return new ArrayList<String>(list(mode));
+	}
+
 	/** @return the ban masks (a copy) */
 	public synchronized List<String> getBans() {
-		return new ArrayList<String>(bans);
+		return getList('b');
+	}
+
+	/** @return the exception masks: a user who matches one is not held back by a ban (a copy) */
+	public synchronized List<String> getExceptions() {
+		return getList('e');
+	}
+
+	/** @return the invitation masks: a user who matches one may join an invite-only channel (a copy) */
+	public synchronized List<String> getInvitations() {
+		return getList('I');
 	}
 
 	/** @return true if the mask was added; false if it was there or the list is full */
-	synchronized boolean addBan(String mask) {
-		for (String b : bans) {
+	synchronized boolean addMask(char mode, String mask) {
+		List<String> l = list(mode);
+		for (String b : l) {
 			if( node.getCaseMapping().equals(b, mask) ) {
 				return false;
 			}
 		}
-		if( bans.size() >= MAX_BANS ) {
+		if( l.size() >= MAX_BANS ) {
 			return false;
 		}
-		bans.add(mask);
+		l.add(mask);
 		return true;
 	}
 
 	/** @return the mask removed (as it was set), or null */
-	synchronized String removeBan(String mask) {
-		for (int i = 0; i < bans.size(); i++) {
-			if( node.getCaseMapping().equals(bans.get(i), mask) ) {
-				return bans.remove(i);
+	synchronized String removeMask(char mode, String mask) {
+		List<String> l = list(mode);
+		for (int i = 0; i < l.size(); i++) {
+			if( node.getCaseMapping().equals(l.get(i), mask) ) {
+				return l.remove(i);
 			}
 		}
 		return null;
 	}
 
-	public synchronized boolean isBanned(IrcUser u) {
+	/** @return true if the user matches a mask of the list b, e or I */
+	public synchronized boolean matches(char mode, IrcUser u) {
 		String who = u.getPrefix().toString();
-		for (String b : bans) {
+		for (String b : list(mode)) {
 			if( Masks.matches(b, who, node.getCaseMapping()) ) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/** @return true if the user matches a ban and no exception (RFC 2811 section 4.3.1) */
+	public synchronized boolean isBanned(IrcUser u) {
+		return matches('b', u) && !matches('e', u);
+	}
+
+	/** @return true if the user may join an invite-only channel on an invitation mask (RFC 2811 section 4.3.2) */
+	public synchronized boolean isInviteMasked(IrcUser u) {
+		return matches('I', u);
 	}
 
 	synchronized void invite(IrcUser u) {
