@@ -12,6 +12,9 @@
 
 ### Added
 
+- **Stage 3 step (e), scripted interop** (decision D91): `Stage3InteropTest` has a scripted peer that speaks RFC 2813 the way ngIRCd
+  does (version `0210-IRC+` with a flag list, a server behind the peer, users, then channels with NJOIN, PING, ERROR). It proves the
+  RFC text, not ngIRCd itself.
 - **Stage 3 step (e), TLS on links** (RFC 2813 7.2; decision D90): a link dialed with `link.<name>.secure=true` is TLS from the first byte
   (RFC 7194) and the other server's certificate is checked against the trust managers (the JVM default, or
   `SecureBaseObject.setDefaultTrustManagers`) and the host name; a link to an untrusted certificate is not made. A server that
