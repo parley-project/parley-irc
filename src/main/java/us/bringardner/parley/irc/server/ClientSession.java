@@ -31,7 +31,6 @@ import java.nio.ByteBuffer;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -57,9 +56,9 @@ import us.bringardner.parley.net.nio.INioHandler;
  * channels.
  * <p>
  * Timers use the connection's deadline: the registration timeout, the answer to the server's
- * PING, and flood control (RFC 2812 section 5.8: each message moves the client's timer
- * floodPenalty on; while it is more than floodLimit ahead of the clock, the session stops
- * reading and holds the messages it already has).
+ * PING. Flood control (RFC 2812 section 5.8: each message moves the client's timer
+ * floodPenalty on; while it is more than floodLimit ahead of the clock, the message waits) is
+ * the connection's input throttle (parley-net); a server link is not throttled.
  * <p>
  * The handler calls of one connection never overlap (parley-net); other sessions only call
  * {@link #send(IrcMessage)}, which may be called from any thread.
@@ -110,11 +109,6 @@ public class ClientSession implements INioHandler {
 	// Timers (System.currentTimeMillis() times, 0 = not running)
 	private long registrationDue;
 	private long pingDue;
-	private long floodDue;
-
-	// Flood control (RFC 2812 section 5.8)
-	private long floodTimer;
-	private final ArrayDeque<IrcMessage> held = new ArrayDeque<IrcMessage>();
 
 	// Set for a connection this server dialed to link to another server (decision D76), and the password for its PASS
 	private final LinkDialer.Target outgoing;
@@ -156,6 +150,10 @@ public class ClientSession implements INioHandler {
 		this.host = hostOf(connection.getRemoteAddress());
 		node.connectionOpened();
 		countedUnregistered = true;
+		if( outgoing == null ) {
+			// flood control for what a client sends; a server that registers is let go (see the SERVER command)
+			connection.setInputThrottle(node.getFloodPenalty(), node.getFloodLimit());
+		}
 		registrationDue = now()+node.getRegistrationTimeout();
 		updateDeadline();
 		if( outgoing != null ) {
@@ -206,25 +204,6 @@ public class ClientSession implements INioHandler {
 			pingDue = 0;
 			updateDeadline();
 		}
-		long now = now();
-		if( link != null ) {
-			// a server isn't held back by flood control (that is for users)
-			handle(msg);
-			return;
-		}
-		if( floodTimer < now ) {
-			floodTimer = now;
-		}
-		if( !held.isEmpty() || floodTimer-now > node.getFloodLimit() ) {
-			held.add(msg);
-			if( !connection.isReadingPaused() ) {
-				connection.pauseReading();
-			}
-			floodDue = floodTimer-node.getFloodLimit();
-			updateDeadline();
-			return;
-		}
-		floodTimer += node.getFloodPenalty();
 		handle(msg);
 	}
 
@@ -245,13 +224,6 @@ public class ClientSession implements INioHandler {
 			return;
 		}
 		long now = now();
-		if( floodDue != 0 && now >= floodDue ) {
-			floodDue = 0;
-			releaseHeld();
-			if( closing ) {
-				return;
-			}
-		}
 		if( registrationDue != 0 && now >= registrationDue ) {
 			registrationDue = 0;
 			closeLink("Registration timed out");
@@ -263,25 +235,6 @@ public class ClientSession implements INioHandler {
 			return;
 		}
 		updateDeadline();
-	}
-
-	// Handle the held messages the flood timer allows now; read again once none are left
-	private void releaseHeld() throws IOException {
-		while( !held.isEmpty() && !closing ) {
-			long now = now();
-			if( floodTimer < now ) {
-				floodTimer = now;
-			}
-			if( floodTimer-now > node.getFloodLimit() ) {
-				floodDue = floodTimer-node.getFloodLimit();
-				return;
-			}
-			floodTimer += node.getFloodPenalty();
-			handle(held.poll());
-		}
-		if( held.isEmpty() && connection.isReadingPaused() ) {
-			connection.resumeReading();
-		}
 	}
 
 	@Override
@@ -321,7 +274,7 @@ public class ClientSession implements INioHandler {
 	// Set the connection's deadline to the first timer due
 	private void updateDeadline() {
 		long first = 0;
-		for (long due : new long[] {registrationDue, pingDue, floodDue}) {
+		for (long due : new long[] {registrationDue, pingDue}) {
 			if( due != 0 && (first == 0 || due < first) ) {
 				first = due;
 			}
@@ -513,6 +466,8 @@ public class ClientSession implements INioHandler {
 			return;
 		}
 		link = l;
+		// a server isn't held back by flood control (that is for users)
+		connection.setInputThrottle(0, 0);
 		registrationDue = 0;
 		updateDeadline();
 		if( countedUnregistered ) {

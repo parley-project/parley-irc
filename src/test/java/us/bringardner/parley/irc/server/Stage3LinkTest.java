@@ -32,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Properties;
 
 import org.junit.jupiter.api.Test;
 
@@ -81,6 +82,26 @@ class Stage3LinkTest extends ServerTestBase {
 		TestClient alice = register(s, "alice");
 		alice.send("LUSERS");
 		assertTrue(alice.readCommand("251").getLastParam().endsWith("on 2 servers"));
+	}
+
+	@Test
+	void aLinkIsNotHeldBackByFloodControl() throws IOException {
+		Properties p = nodeSettings();
+		p.setProperty(IrcNode.PROPERTY_FLOOD_PENALTY, "2s");
+		p.setProperty(IrcNode.PROPERTY_FLOOD_LIMIT, "1s");
+		IrcServer s = start(p);
+		TestClient hub = connect(s);
+		link(hub, HUB_NAME, HUB_PASSWORD);
+		long start = System.currentTimeMillis();
+		StringBuilder burst = new StringBuilder();
+		for (int i = 0; i < 8; i++) {
+			burst.append("PING ").append(i).append("\r\n");
+		}
+		hub.sendRaw(burst.toString());
+		for (int i = 0; i < 8; i++) {
+			assertEquals(Integer.toString(i), hub.readCommand("PONG").getParam(1));
+		}
+		assertTrue(System.currentTimeMillis()-start < 1500, "a user would wait 2s for each of these");
 	}
 
 	@Test

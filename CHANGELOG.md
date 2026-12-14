@@ -4,6 +4,9 @@
 
 ### Changed
 
+- Flood control (RFC 2812 section 5.8) is parley-net's input throttle (`setInputThrottle`) instead of the session's own
+  timer and queue (decision D112). The `floodPenalty` and `floodLimit` settings and their behaviour are as they were; a
+  connection a server link comes over is let go when it registers. Needs parley-net's `input-throttle` branch.
 - The node's folder, `node.properties` and the MOTD are now rooted at the server's DataStore
   (decision D45): the `parley.irc.node` setting is gone; the node's folder is the `dataStore`
   setting (or `setDataStore`). The `motd` setting is a path inside the DataStore or a `filesource:`
