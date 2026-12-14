@@ -10,12 +10,13 @@ It is being built in stages, newest RFCs first:
 2. RFC 2811 (channel management) in full
 3. RFC 2813 (server protocol) and RFC 2810 (architecture)
 4. RFC 1459, checked requirement by requirement; where the RFCs differ, the most recent one is followed
+5. A review of what the framework (parley-core, parley-net, parley-io) already offers, and the move onto it
 
 **Status:** the shared protocol package (stage 0), the server's registration (stage 1, step a),
 channels and messages (step b), and the query commands (step c, first part: AWAY, ISON, USERHOST,
 WHO, WHOIS, WHOWAS, VERSION, TIME, ADMIN, INFO, STATS and WALLOPS) and the operator commands OPER
 and KILL, the service commands (SERVICE, SQUERY and SERVLIST) and messages to server and host masks, and the client (step d): the `IrcClient` library and the
-terminal client `pirc`, then TLS, the server's `main` and the launcher (step e), which finish stage 1. Stage 2 (RFC 2811 in full) has begun: the `e` and `I` lists, the `+` channels the `!` safe channels and the modes `a` and `q`. Stage 3 (servers, RFC 2810 and 2813) has begun with the link handshake, the table of servers, the users of other servers and their channels, the delays after a split with mode `r`, and dialing other servers.
+terminal client `pirc`, then TLS, the server's `main` and the launcher (step e), which finish stage 1. Stage 2 (RFC 2811 in full) has begun: the `e` and `I` lists, the `+` channels the `!` safe channels and the modes `a` and `q`. Stage 3 (servers, RFC 2810 and 2813) is done: the link handshake and its TLS, the table of servers, the users of other servers and their channels, services across links, the delays after a split with mode `r`, dialing other servers, CONNECT and SQUIT, and compressed links. Stage 4 (RFC 1459 checked requirement by requirement) is done. Stage 5 (the framework review) is done: link compression, the input throttle that is flood control, the expiring caches behind the split delays, retry back-off for links and the settings file all come from parley-core, parley-net and parley-io. The server has been tested against a scripted peer (`Stage3InteropTest`) but not yet against another implementation such as ngIRCd.
 
 | Package | What it holds |
 |---|---|
@@ -75,7 +76,7 @@ registrationTimeout=60s
 pingInterval=2m
 pingTimeout=2m
 # flood control (RFC 2812 section 5.8): each message moves the client's timer on by
-# floodPenalty; while it is more than floodLimit ahead, the server stops reading from it
+# floodPenalty; while it is more than floodLimit ahead, the message waits (parley-net's input throttle)
 floodPenalty=2s
 floodLimit=10s
 maxSendQueue=1048576
