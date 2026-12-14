@@ -463,6 +463,69 @@ class QueryCommands {
 		numeric(Numeric.RPL_ENDOFLINKS, mask, "End of LINKS list");
 	}
 
+	// ------------------------------------------------------------------ SUMMON, USERS, TRACE
+
+	/** RFC 2812 section 4.5: this server has no users' terminals to summon, so it is disabled (reply 445) */
+	void summon(IrcMessage msg) {
+		if( msg.getParamCount() < 1 ) {
+			numeric(Numeric.ERR_NORECIPIENT, "No recipient given (SUMMON)");
+			return;
+		}
+		if( msg.getParamCount() > 1 && !session.isThisServer(msg.getParam(1)) ) {
+			numeric(Numeric.ERR_NOSUCHSERVER, msg.getParam(1), "No such server");
+			return;
+		}
+		numeric(Numeric.ERR_SUMMONDISABLED, "SUMMON has been disabled");
+	}
+
+	/** RFC 2812 section 4.6: there is no list of users logged in to the host, so it is disabled (reply 446) */
+	void users(IrcMessage msg) {
+		if( !thisServer(msg, 0) ) {
+			return;
+		}
+		numeric(Numeric.ERR_USERSDISABLED, "USERS has been disabled");
+	}
+
+	/**
+	 * RFC 2812 section 3.4.8: {@code TRACE [target]}: the route to the target and what this server has
+	 * connected: its links (206), and its own users (205, or 204 for operators) which only an operator is shown, all
+	 * ended by 262. The target is a server or the nickname of a user.
+	 */
+	void trace(IrcMessage msg) {
+		String target = msg.getParamCount() > 0 ? msg.getParam(0) : null;
+		String version = node.getVersion()+".0";
+		if( target != null && !session.isThisServer(target) ) {
+			IrcUser u = node.findUser(target);
+			RemoteServer rs = u == null ? node.findServerByMask(target) : null;
+			if( u != null && !(u instanceof RemoteUser) ) {
+				numeric(u.isOperator() ? Numeric.RPL_TRACEOPERATOR : Numeric.RPL_TRACEUSER, "User", "0", u.getNickname()+"["+u.getUser()+"@"+u.getHost()+"]");
+				numeric(Numeric.RPL_TRACEEND, node.getName(), version, "End of TRACE");
+			} else if( u != null || rs != null ) {
+				// Another server's: the first server on the way to it is a link of this one
+				RemoteServer next = rs != null ? rs : ((RemoteUser)u).getServer();
+				numeric(Numeric.RPL_TRACELINK, "Link", version, next.getName(), "V"+version);
+				numeric(Numeric.RPL_TRACEEND, next.getName(), version, "End of TRACE");
+			} else {
+				numeric(Numeric.ERR_NOSUCHSERVER, target, "No such server");
+			}
+			return;
+		}
+		for (RemoteServer s : node.getServers()) {
+			if( s.getHopCount() == 1 ) {
+				numeric(Numeric.RPL_TRACESERVER, "Serv", "0", "1S 0C", s.getName(), "*!*@"+node.getName(), "V"+version);
+			}
+		}
+		if( me().isOperator() ) {
+			for (IrcUser u : node.getUsers()) {
+				if( u instanceof RemoteUser || u.isService() ) {
+					continue;
+				}
+				numeric(u.isOperator() ? Numeric.RPL_TRACEOPERATOR : Numeric.RPL_TRACEUSER, "User", "0", u.getNickname()+"["+u.getUser()+"@"+u.getHost()+"]");
+			}
+		}
+		numeric(Numeric.RPL_TRACEEND, node.getName(), version, "End of TRACE");
+	}
+
 	// ------------------------------------------------------------------ WALLOPS
 
 	/**

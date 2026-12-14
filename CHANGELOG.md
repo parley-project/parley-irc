@@ -12,6 +12,11 @@
 
 ### Added
 
+- **Stage 4, RFC 1459 audit** (decision D97): SUMMON and USERS answer 445 and 446 (disabled, as RFC 2812 sections 4.5 and 4.6 allow;
+  411 for SUMMON with no user, 402 for another server). TRACE (RFC 2812 section 3.4.8, RFC 1459 section 4.3.6): the links as 206, the
+  local users as 205 and 204 for an operator only, ended by 262; a user or a server of another server gets the next link (200); 402 for
+  an unknown target. REHASH, DIE and RESTART are still unknown commands (open question Q47).
+
 - **Stage 3, link compression and the P option** (RFC 2813 sections 4.1.1, 5.3.1.1 and 5.3.1.2; decision D96): `<prefix>.linkCompression`
   (default false) makes the server ask for Z in PASS, to answer it when the other server asks, and to compress the link when both
   want it: one zlib stream each way, started after the SERVER of the server that answers, each message flushed (SYNC_FLUSH). Input
