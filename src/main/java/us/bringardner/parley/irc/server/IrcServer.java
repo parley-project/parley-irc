@@ -84,6 +84,8 @@ public class IrcServer extends NioServer {
 	public static final String PROPERTY_LINKS = "links";
 	/** Seconds before an automatic dial is tried again (default 30) */
 	public static final String PROPERTY_LINK_RETRY = "linkRetry";
+	/** true: links to and from this server are compressed when the other server wants it too (RFC 2813 section 5.3.1.1; default false) */
+	public static final String PROPERTY_LINK_COMPRESSION = "linkCompression";
 	public static final String NUMERIC_005_ISUPPORT = "isupport";
 	public static final String NUMERIC_005_BOUNCE = "bounce";
 	/** RFC 7194 section 1 */
@@ -97,6 +99,7 @@ public class IrcServer extends NioServer {
 	private volatile LinkDialer dialer;
 	private volatile byte[] password;
 	private volatile boolean isupport = true;
+	private volatile boolean linkCompression;
 
 	/** A server with the {@value #PROPERTY_PREFIX} settings */
 	public IrcServer() {
@@ -170,6 +173,7 @@ public class IrcServer extends NioServer {
 		} else {
 			throw new IOException(propertyName(PROPERTY_NUMERIC_005)+" is "+mode+": it must be "+NUMERIC_005_ISUPPORT+" or "+NUMERIC_005_BOUNCE);
 		}
+		linkCompression = Boolean.parseBoolean(getProperty(propertyName(PROPERTY_LINK_COMPRESSION), "false").trim());
 		password = readPassword();
 		setMaxIdleTime(n.getPingInterval());
 		LinkDialer old = dialer;
@@ -225,6 +229,10 @@ public class IrcServer extends NioServer {
 	}
 
 	/** @return true if 005 is RPL_ISUPPORT, false if it is RPL_BOUNCE */
+	public boolean isLinkCompression() {
+		return linkCompression;
+	}
+
 	public boolean isIsupport() {
 		return isupport;
 	}

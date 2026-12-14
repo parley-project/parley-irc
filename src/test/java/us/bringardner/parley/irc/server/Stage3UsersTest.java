@@ -185,7 +185,7 @@ class Stage3UsersTest extends ServerTestBase {
 	}
 
 	@Test
-	void aSplitRemovesItsUsers() throws IOException {
+	void aSplitRemovesItsUsers() throws Exception {
 		IrcServer s = start(nodeSettings());
 		TestClient hub = hub(s);
 		hub.send(":"+HUB_NAME+" SERVER leaf.example.net 2 7 :The leaf");
@@ -199,6 +199,10 @@ class Stage3UsersTest extends ServerTestBase {
 		assertNull(s.getNode().findUser("lee"));
 		assertNotNull(s.getNode().findUser("bob"));
 		hub.close();
+		// the server notices the connection is gone when it gets to it
+		for (int i = 0; i < 200 && s.getNode().findUser("bob") != null; i++) {
+			Thread.sleep(25);
+		}
 		TestClient alice = register(s, "alice");
 		alice.send("WHOIS bob");
 		alice.readCommand("401");

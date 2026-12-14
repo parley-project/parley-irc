@@ -504,6 +504,14 @@ public class IrcNode extends BaseObject {
 		return channelDelay/1000;
 	}
 
+	/**
+	 * RFC 2813 section 5.3.1.2: the protections the P option of PASS stands for are the nickname delay (section 5.7) and flood
+	 * control (section 5.8); this server has them if both are on
+	 */
+	public boolean hasProtections() {
+		return nickDelay > 0 && floodPenalty > 0;
+	}
+
 	/** @return seconds, as set */
 	public long getSafeLookAhead() {
 		return safeLookAhead/1000;

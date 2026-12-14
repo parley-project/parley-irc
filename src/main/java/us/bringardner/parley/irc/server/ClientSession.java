@@ -100,6 +100,11 @@ public class ClientSession implements INioHandler {
 	private String password;
 	private String passVersion;
 	private String passFlags;
+	private String passOptions;
+	// RFC 2813 section 5.3.1.1: set once the link is compressed
+	private final Object compressLock = new Object();
+	private LinkCompression.Out compressOut;
+	private LinkCompression.In compressIn;
 	private String userName;
 	private String realName;
 	private int userModeBits;
@@ -158,7 +163,12 @@ public class ClientSession implements INioHandler {
 		updateDeadline();
 		if( outgoing != null ) {
 			// RFC 2813 section 4.1: the server that dials goes first with PASS and SERVER; it logs in as this server's name (D73)
-			send(IrcMessage.of(null, "PASS", java.util.Arrays.asList(outgoingPassword, ServerLink.VERSION, ServerLink.FLAGS)));
+			List<String> pass = new java.util.ArrayList<String>(java.util.Arrays.asList(outgoingPassword, ServerLink.VERSION, ServerLink.FLAGS));
+			String options = ServerLink.options(node, server.isLinkCompression());
+			if( !options.isEmpty() ) {
+				pass.add(options);
+			}
+			send(IrcMessage.of(null, "PASS", pass));
 			send(IrcMessage.of(null, "SERVER", java.util.Arrays.asList(node.getName(), "1", "1", node.getDescription())));
 		}
 	}
@@ -303,6 +313,7 @@ public class ClientSession implements INioHandler {
 			l.cut(quitReason == null ? "Connection closed" : quitReason);
 		}
 		n.releaseNick(this, nick);
+		endCompression();
 		if( outgoing != null && !server.isStopping() ) {
 			LinkDialer d = server.getDialer();
 			if( d != null ) {
@@ -433,6 +444,7 @@ public class ClientSession implements INioHandler {
 			// a server's PASS has the version and the flags too (RFC 2813 section 4.1.1)
 			passVersion = msg.getParamCount() > 1 ? msg.getParam(1) : null;
 			passFlags = msg.getParamCount() > 2 ? msg.getParam(2) : null;
+			passOptions = msg.getParamCount() > 3 ? msg.getParam(3) : "";
 		}
 	}
 
@@ -485,8 +497,15 @@ public class ClientSession implements INioHandler {
 				return;
 			}
 		}
+		List<String> peerOptions = ServerLink.optionList(passOptions);
+		if( peerOptions.contains(ServerLink.OPTION_P) && !node.hasProtections() ) {
+			// RFC 2813 section 5.3.1.2: the peer requires the protections of every server it links to
+			closeLink("Server protections are required (nickname delay and flood control)");
+			return;
+		}
 		ServerLink l = new ServerLink(this, node);
-		String refused = l.register(name, hops, token, msg.getParam(3), given, outgoing == null);
+		boolean compress = server.isLinkCompression() && peerOptions.contains(ServerLink.OPTION_Z);
+		String refused = l.register(name, hops, token, msg.getParam(3), given, outgoing == null, compress);
 		if( refused != null ) {
 			closeLink(refused);
 			return;
@@ -892,7 +911,11 @@ public class ClientSession implements INioHandler {
 			ByteBuffer bytes = msg.toBytes();
 			sentMessages.incrementAndGet();
 			sentBytes.addAndGet(bytes.remaining());
-			c.write(bytes);
+			// one thread at a time, so that the messages are compressed in the order they are written
+			synchronized (compressLock) {
+				LinkCompression.Out out = compressOut;
+				c.write(out == null ? bytes : out.compress(bytes));
+			}
 		} catch (IOException e) {
 			// closed or closing
 		}
@@ -935,6 +958,37 @@ public class ClientSession implements INioHandler {
 
 	IrcNode getNode() {
 		return node;
+	}
+
+	/**
+	 * RFC 2813 section 5.3.1.1: from here on what is sent and what is received is compressed. The last message that
+	 * isn't is the SERVER of the server that answers (decision D96).
+	 */
+	void startCompression() {
+		INioConnection c = connection;
+		synchronized (compressLock) {
+			compressOut = new LinkCompression.Out();
+			compressIn = new LinkCompression.In(c.getDecoder());
+			c.setDecoder(compressIn);
+		}
+	}
+
+	/** @return true if the link is compressed */
+	boolean isCompressed() {
+		return compressOut != null;
+	}
+
+	private void endCompression() {
+		synchronized (compressLock) {
+			if( compressOut != null ) {
+				compressOut.end();
+				compressOut = null;
+			}
+		}
+		LinkCompression.In in = compressIn;
+		if( in != null ) {
+			in.end();
+		}
 	}
 
 	/** @return what this connection is as a link to another server, or null if it isn't one */

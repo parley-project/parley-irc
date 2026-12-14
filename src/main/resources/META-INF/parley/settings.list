@@ -11,4 +11,5 @@ prefix parley.irc
 <server>.numeric005
 <server>.links
 <server>.linkRetry
+<server>.linkCompression
 <server>.link.**

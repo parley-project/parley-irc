@@ -61,6 +61,11 @@ class Stage3DialTest extends ServerTestBase {
 		assertTrue(condition.getAsBoolean(), "timed out");
 	}
 
+	private boolean compressA;
+	private boolean compressB;
+	private boolean protectA;
+	private boolean protectB;
+
 	private Path secret(Path dir, String password) throws IOException {
 		Path f = dir.resolve("link.secret");
 		Files.write(f, (password+"\n").getBytes(StandardCharsets.UTF_8));
@@ -76,13 +81,30 @@ class Stage3DialTest extends ServerTestBase {
 	/** With {@code tls} B takes TLS from the first byte, with the test certificate (for localhost), and A dials it so */
 	private IrcServer[] pair(Path dir, String passwordA, boolean auto, boolean tls) throws IOException {
 		Properties bSettings = new Properties();
+		Properties bNode = nodeSettings();
+		Properties aNode = nodeSettings();
+		if( compressB ) {
+			bSettings.setProperty("parley.irc.linkCompression", "true");
+		}
+		if( compressA ) {
+			System.setProperty(A_PREFIX+".linkCompression", "true");
+			setHere.add(A_PREFIX+".linkCompression");
+		}
+		if( protectB ) {
+			bNode.setProperty(IrcNode.PROPERTY_NICK_DELAY, "60");
+			bNode.setProperty(IrcNode.PROPERTY_FLOOD_PENALTY, "2s");
+		}
+		if( protectA ) {
+			aNode.setProperty(IrcNode.PROPERTY_NICK_DELAY, "60");
+			aNode.setProperty(IrcNode.PROPERTY_FLOOD_PENALTY, "2s");
+		}
 		if( tls ) {
 			bSettings.setProperty("parley.irc.secure", "true");
 			bSettings.setProperty("parley.irc.keyStoreName", "/test-keystore.p12");
 			bSettings.setProperty("parley.irc.keyStoreType", "PKCS12");
 			bSettings.setProperty("parley.irc.keyStorePassword", "changeit");
 		}
-		IrcServer b = start(new IrcNode(nodeSettings()), bSettings);
+		IrcServer b = start(new IrcNode(bNode), bSettings);
 		String p = A_PREFIX+".";
 		String link = p+"link."+B_NAME+".";
 		System.setProperty(p+"links", B_NAME);
@@ -96,7 +118,7 @@ class Stage3DialTest extends ServerTestBase {
 				"link."+B_NAME+".autoConnect", "linkRetry" }) {
 			setHere.add(p+n);
 		}
-		Properties settings = nodeSettings();
+		Properties settings = aNode;
 		settings.setProperty(IrcNode.PROPERTY_NAME, HUB_NAME);
 		IrcServer a = new IrcServer(A_PREFIX, 0);
 		a.setUserRegistry(registry());
@@ -236,5 +258,85 @@ class Stage3DialTest extends ServerTestBase {
 		servers.add(a);
 		IOException e = org.junit.jupiter.api.Assertions.assertThrows(IOException.class, () -> a.startAndWait(5000));
 		assertNotNull(e);
+	}
+
+	private static boolean compressed(IrcServer s) {
+		for (ClientSession c : s.getNode().getLinks()) {
+			if( c.isCompressed() ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void linkAndTalk(IrcServer a, IrcServer b) throws Exception {
+		TestClient bob = register(b, "bob");
+		TestClient alice = register(a, "alice");
+		TestClient oper = oper(a);
+		oper.send("CONNECT "+B_NAME);
+		await(() -> a.getNode().findServer(B_NAME) != null && b.getNode().findServer(HUB_NAME) != null);
+		await(() -> a.getNode().findUser("bob") instanceof RemoteUser && b.getNode().findUser("alice") instanceof RemoteUser);
+		// messages both ways, a long one too
+		bob.send("PRIVMSG alice :hello over the link");
+		assertEquals("hello over the link", alice.readCommand("PRIVMSG").getLastParam());
+		StringBuilder longText = new StringBuilder();
+		for (int i = 0; i < 20; i++) {
+			longText.append("word").append(i).append(' ');
+		}
+		for (int i = 0; i < 200; i++) {
+			alice.send("PRIVMSG bob :"+longText+i);
+		}
+		for (int i = 0; i < 200; i++) {
+			assertEquals(longText.toString()+i, bob.readCommand("PRIVMSG").getLastParam());
+		}
+	}
+
+	@Test
+	void aLinkBothServersWantCompressedIsCompressed(@TempDir Path dir) throws Exception {
+		compressA = true;
+		compressB = true;
+		IrcServer[] ab = pair(dir, HUB_PASSWORD, false);
+		linkAndTalk(ab[0], ab[1]);
+		assertTrue(compressed(ab[0]));
+		assertTrue(compressed(ab[1]));
+	}
+
+	@Test
+	void aLinkOnlyOneServerWantsCompressedIsNot(@TempDir Path dir) throws Exception {
+		compressA = true;
+		IrcServer[] ab = pair(dir, HUB_PASSWORD, false);
+		linkAndTalk(ab[0], ab[1]);
+		assertFalse(compressed(ab[0]));
+		assertFalse(compressed(ab[1]));
+	}
+
+	@Test
+	void aLinkTheDialedServerWantsCompressedAndTheDialerDoesNotIsNot(@TempDir Path dir) throws Exception {
+		compressB = true;
+		IrcServer[] ab = pair(dir, HUB_PASSWORD, false);
+		linkAndTalk(ab[0], ab[1]);
+		assertFalse(compressed(ab[0]));
+		assertFalse(compressed(ab[1]));
+	}
+
+	@Test
+	void aServerWithTheProtectionsRequiresThemOfTheServerItLinksTo(@TempDir Path dir) throws Exception {
+		protectA = true;
+		IrcServer[] ab = pair(dir, HUB_PASSWORD, false);
+		TestClient oper = oper(ab[0]);
+		oper.send("CONNECT "+B_NAME);
+		Thread.sleep(500);
+		assertNull(ab[0].getNode().findServer(B_NAME));
+		assertNull(ab[1].getNode().findServer(HUB_NAME));
+	}
+
+	@Test
+	void serversThatBothHaveTheProtectionsLink(@TempDir Path dir) throws Exception {
+		protectA = true;
+		protectB = true;
+		IrcServer[] ab = pair(dir, HUB_PASSWORD, false);
+		TestClient oper = oper(ab[0]);
+		oper.send("CONNECT "+B_NAME);
+		await(() -> ab[0].getNode().findServer(B_NAME) != null && ab[1].getNode().findServer(HUB_NAME) != null);
 	}
 }

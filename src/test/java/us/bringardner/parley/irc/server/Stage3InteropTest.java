@@ -129,4 +129,44 @@ class Stage3InteropTest extends ServerTestBase {
 		alice.send("WHOIS dave");
 		alice.readCommand("401");
 	}
+
+	@Test
+	void aPeerThatAsksForCompressionIsAnsweredWithoutItWhenThisServerDoesNotWantIt() throws IOException {
+		IrcServer s = start(nodeSettings());
+		TestClient peer = connect(s);
+		peer.send("PASS "+HUB_PASSWORD+" 0210-IRC+ ngIRCd|26:CHLMSXZ Z");
+		peer.send("SERVER "+HUB_NAME+" 1 1 :Peer that compresses");
+		IrcMessage pass = peer.readCommand("PASS");
+		assertEquals(3, pass.getParamCount());
+		peer.readCommand("SERVER");
+		// the link works as it is, uncompressed
+		sync(peer);
+		assertNotNull(s.getNode().findServer(HUB_NAME));
+	}
+
+	@Test
+	void aPeerThatRequiresTheProtectionsIsRefusedWhenThisServerDoesNotHaveThem() throws IOException {
+		IrcServer s = start(nodeSettings());
+		TestClient peer = connect(s);
+		peer.send("PASS "+HUB_PASSWORD+" 0210 IRC| P");
+		peer.send("SERVER "+HUB_NAME+" 1 1 :Peer with protections");
+		IrcMessage error = peer.readCommand("ERROR");
+		assertTrue(error.getLastParam().contains("protections"));
+		assertTrue(s.getNode().findServer(HUB_NAME) == null);
+	}
+
+	@Test
+	void aPeerThatRequiresTheProtectionsLinksWhenThisServerHasThemAndIsToldSo() throws IOException {
+		java.util.Properties p = nodeSettings();
+		p.setProperty(IrcNode.PROPERTY_NICK_DELAY, "60");
+		p.setProperty(IrcNode.PROPERTY_FLOOD_PENALTY, "2s");
+		IrcServer s = start(new IrcNode(p), new java.util.Properties());
+		TestClient peer = connect(s);
+		peer.send("PASS "+HUB_PASSWORD+" 0210 IRC| P");
+		peer.send("SERVER "+HUB_NAME+" 1 1 :Peer with protections");
+		IrcMessage pass = peer.readCommand("PASS");
+		assertEquals("P", pass.getParam(3));
+		peer.readCommand("SERVER");
+		assertNotNull(s.getNode().findServer(HUB_NAME));
+	}
 }

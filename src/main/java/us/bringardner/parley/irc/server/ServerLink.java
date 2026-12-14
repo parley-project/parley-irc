@@ -54,6 +54,25 @@ final class ServerLink {
 	static final String VERSION = "0210";
 	/** PASS's flags: the implementation's name, '|', its flags (none) */
 	static final String FLAGS = "parley-irc|";
+	/** RFC 2813 section 4.1.1: the options of PASS: link compression, and protections the other server must have too */
+	static final String OPTION_Z = "Z";
+	static final String OPTION_P = "P";
+
+	/** @return the options this server puts in its PASS: Z if it wants compression, P if it has the protections */
+	static String options(IrcNode node, boolean compression) {
+		return (compression ? OPTION_Z : "")+(node.hasProtections() ? OPTION_P : "");
+	}
+
+	/** @return the options of a PASS, one for each character */
+	static List<String> optionList(String options) {
+		List<String> ret = new java.util.ArrayList<String>();
+		if( options != null ) {
+			for (char c : options.toCharArray()) {
+				ret.add(String.valueOf(c));
+			}
+		}
+		return ret;
+	}
 
 	private final ClientSession session;
 	private final IrcNode node;
@@ -89,7 +108,7 @@ final class ServerLink {
 	 *            one this server dialed, which has been sent them already
 	 * @return null, or why the link is refused (the connection is closed with it)
 	 */
-	String register(String name, int hopCount, int token, String info, String password, boolean answer) {
+	String register(String name, int hopCount, int token, String info, String password, boolean answer, boolean compress) {
 		RemoteServer added = node.addServer(name, 1, token, info, session, null);
 		if( added == null ) {
 			// RFC 2813 section 4.1.2: a server that is known already would make a loop; close this connection
@@ -100,8 +119,17 @@ final class ServerLink {
 		// A password for the peer is not configured yet (outgoing links, decision D76): the one it
 		// logged in with goes back, which only shows the peer that this server has seen it
 		if( answer ) {
-			send(null, "PASS", password, VERSION, FLAGS);
+			// Z only when the peer asked for it too (RFC 2813 section 5.3.1.1)
+			String options = options(node, compress);
+			if( options.isEmpty() ) {
+				send(null, "PASS", password, VERSION, FLAGS);
+			} else {
+				send(null, "PASS", password, VERSION, FLAGS, options);
+			}
 			send(null, "SERVER", node.getName(), "1", "1", node.getDescription());
+		}
+		if( compress ) {
+			session.startCompression();
 		}
 		for (RemoteServer s : node.getServers()) {
 			if( s != added ) {

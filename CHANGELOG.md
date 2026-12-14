@@ -12,6 +12,12 @@
 
 ### Added
 
+- **Stage 3, link compression and the P option** (RFC 2813 sections 4.1.1, 5.3.1.1 and 5.3.1.2; decision D96): `<prefix>.linkCompression`
+  (default false) makes the server ask for Z in PASS, to answer it when the other server asks, and to compress the link when both
+  want it: one zlib stream each way, started after the SERVER of the server that answers, each message flushed (SYNC_FLUSH). Input
+  that inflates to more than 64 KB without the end of a message, or isn't zlib, closes the link. The server sends P when it has the
+  nickname delay and flood control on, and refuses a server whose PASS has P if it hasn't (RFC: such a server requires them of
+  every server it links to). Tested between two servers, and the decoder alone; not against another implementation.
 - **Stage 3, safe channels and splits** (RFC 2811 sections 3.2, 5.2.2, 5.2.3 and 5.2.4; decision D95): with a channel delay, a safe
   channel that loses a member to a split (an operator or not) can't be made again with `!!shortname` for the longer of the
   delay and `safeChannelLookAhead` (seconds, default 3 days; it is only used with a channel delay); 437 for the user. A safe
@@ -34,7 +40,7 @@
   (RFC 7194) and the other server's certificate is checked against the trust managers (the JVM default, or
   `SecureBaseObject.setDefaultTrustManagers`) and the host name; a link to an untrusted certificate is not made. A server that
   takes TLS takes links over it on the same port, as it takes users. Tested with two servers. Not done: interop tests against
-  ngIRCd (it can't be installed in the cloud workspace), zlib compression.
+  ngIRCd (it can't be installed in the cloud workspace).
 - **Stage 3 step (d), dialing other servers** (RFC 2813 5.3, RFC 2812 3.4.4, 3.4.5, 3.4.7, 3.7.3; decision D76 and D89):
   the servers this one may dial are settings of the IRC server (`<prefix>.links`, then `<prefix>.link.<name>.host`, `port`, `secure`,
   `password` (a credential reference), `autoConnect`, and `<prefix>.linkRetry`). `CONNECT <name>` (operators) dials one on parley-net's
