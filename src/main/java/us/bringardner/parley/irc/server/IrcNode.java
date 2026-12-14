@@ -647,11 +647,17 @@ public class IrcNode extends BaseObject {
 		List<RemoteUser> ret = new ArrayList<RemoteUser>();
 		for (IrcUser u : new ArrayList<IrcUser>(users.values())) {
 			if( u instanceof RemoteUser && gone.contains(((RemoteUser)u).getServer()) ) {
-				users.remove(caseMapping.toLowerCase(u.getNickname()), u);
+				dropRemoteUser((RemoteUser)u, "Net split");
 				ret.add((RemoteUser)u);
 			}
 		}
 		return ret;
+	}
+
+	/** A user of another server is gone: the members of its channels are told (QUIT) and it leaves them and the node */
+	void dropRemoteUser(RemoteUser user, String reason) {
+		ChannelCommands.quit(user, reason);
+		removeUser(user);
 	}
 
 	/** @return the users connected to this server, services not counted */

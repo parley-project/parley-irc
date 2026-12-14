@@ -12,6 +12,15 @@
 
 ### Added
 
+- **Stage 3 step (b2), channels across links** (RFC 2813 sections 4.2, 4.3 and 5.3.2; decisions D82 to D84): the users
+  of other servers are members of the channels. After the users, a new link gets `NJOIN` for every channel but the
+  `&` ones (`@@` for the creator, `@` for operators, `+` for voice) and `MODE` for its modes and its ban, exception
+  and invitation lists; topics are not sent, as the RFC has none. What a user of this server does on a channel
+  (JOIN, PART, KICK, MODE, TOPIC, PRIVMSG, NOTICE) goes to the other servers with the nickname as prefix; a JOIN that
+  makes a channel carries `^Go` (`^GO` on a safe channel), messages go only to the servers that have members, the rest
+  to every server. A link's JOIN, NJOIN, PART, KICK, MODE, TOPIC, PRIVMSG, NOTICE and INVITE are applied here, told to the
+  local members and passed to the other links. A QUIT, KILL, collision or split takes a user off its channels and the
+  local members get its QUIT.
 - **Stage 3 step (b1), users of other servers** (RFC 2813 sections 3.3, 4.1.3, 5.3.2 and 6.2.1; decisions D75 and
   D80): `RemoteUser` is an `IrcUser` on another server. The server form of `NICK` introduces one, `:old NICK new`
   renames it, and `QUIT`, `KILL`, `MODE` and `WALLOPS` from a link are applied and passed on; `PRIVMSG` and `NOTICE`

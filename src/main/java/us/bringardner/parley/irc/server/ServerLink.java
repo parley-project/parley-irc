@@ -107,12 +107,46 @@ final class ServerLink {
 		for (IrcUser u : node.getUsers()) {
 			session.send(nickMessage(u, u.getHopCount()+1, u instanceof RemoteUser ? tokenFor(((RemoteUser)u).getServer()) : 1));
 		}
+		burstChannels();
 		for (ClientSession other : node.getLinks()) {
 			if( other != session ) {
 				other.getLink().introduce(added);
 			}
 		}
 		return null;
+	}
+
+	/** RFC 2813 section 5.3.2: last the channels, NJOIN for the members and MODE for the modes */
+	private void burstChannels() {
+		Prefix me = Prefix.server(node.getName());
+		for (IrcChannel ch : node.getChannels()) {
+			if( ch.isLocalOnly() || ch.isModeless() && ch.getMemberCount() == 0 ) {
+				continue;
+			}
+			synchronized (ch) {
+				List<String> names = new ArrayList<String>();
+				for (IrcUser u : ch.getMembers()) {
+					IrcChannel.Member m = ch.member(u);
+					names.add((m.creator ? "@@" : m.op ? "@" : "")+(m.voice ? "+" : "")+u.getNickname());
+				}
+				for (int i = 0; i < names.size(); i += 10) {
+					session.send(IrcMessage.of(me, "NJOIN", Arrays.asList(ch.getName(), String.join(",", names.subList(i, Math.min(names.size(), i+10))))));
+				}
+				if( !ch.isModeless() ) {
+					List<String> modes = new ArrayList<String>();
+					modes.add(ch.getName());
+					modes.addAll(ch.modes(true));
+					if( modes.get(1).length() > 1 ) {
+						session.send(IrcMessage.of(me, "MODE", modes));
+					}
+				}
+				for (char list : new char[] {'b', 'e', 'I'}) {
+					for (String mask : ch.getList(list)) {
+						session.send(IrcMessage.of(me, "MODE", Arrays.asList(ch.getName(), "+"+list, mask)));
+					}
+				}
+			}
+		}
 	}
 
 	/** RFC 2813 section 4.1.3: {@code NICK nickname hopcount username host servertoken umode realname} */
@@ -165,6 +199,24 @@ final class ServerLink {
 				break;
 			case "WALLOPS":
 				wallops(msg);
+				break;
+			case "JOIN":
+				join(msg);
+				break;
+			case "NJOIN":
+				njoin(msg);
+				break;
+			case "PART":
+				part(msg);
+				break;
+			case "KICK":
+				kick(msg);
+				break;
+			case "TOPIC":
+				topic(msg);
+				break;
+			case "INVITE":
+				invite(msg);
 				break;
 			case "PING":
 				if( msg.getParamCount() > 0 ) {
@@ -300,7 +352,7 @@ final class ServerLink {
 	private void kill(IrcUser u, String comment) {
 		node.sendToLinks(IrcMessage.of(Prefix.server(node.getName()), "KILL", Arrays.asList(u.getNickname(), comment)), null);
 		if( u instanceof RemoteUser ) {
-			node.removeUser(u);
+			node.dropRemoteUser((RemoteUser)u, "Killed ("+comment+")");
 		} else {
 			u.send(IrcMessage.of(Prefix.server(node.getName()), "KILL", Arrays.asList(u.getNickname(), comment)));
 			u.getSession().closeLink("Killed ("+comment+")");
@@ -324,7 +376,7 @@ final class ServerLink {
 			kill(existing, comment);
 		}
 		if( incoming != null ) {
-			node.removeUser(incoming);
+			node.dropRemoteUser(incoming, "Killed ("+comment+")");
 			node.sendToLinks(IrcMessage.of(Prefix.server(node.getName()), "KILL", Arrays.asList(incoming.getNickname(), comment)), null);
 		}
 	}
@@ -391,7 +443,9 @@ final class ServerLink {
 		}
 		String old = u.getNickname();
 		node.remember(old, u.getUser(), u.getHost(), u.getRealName());
+		IrcMessage told = IrcMessage.of(u.getPrefix(), "NICK", Collections.singletonList(to));
 		node.renameRemoteUser(u, to);
+		ChannelCommands.nickChangedRemote(u, told);
 		node.sendToLinks(IrcMessage.of(Prefix.server(old), "NICK", Collections.singletonList(to)), session);
 	}
 
@@ -402,7 +456,7 @@ final class ServerLink {
 			return;
 		}
 		node.remember(u.getNickname(), u.getUser(), u.getHost(), u.getRealName());
-		node.removeUser(u);
+		node.dropRemoteUser(u, msg.getParamCount() > 0 ? msg.getParam(0) : "");
 		node.sendToLinks(msg, session);
 	}
 
@@ -417,7 +471,7 @@ final class ServerLink {
 		}
 		node.sendToLinks(msg, session);
 		if( u instanceof RemoteUser ) {
-			node.removeUser(u);
+			node.dropRemoteUser((RemoteUser)u, "Killed ("+(msg.getParamCount() > 1 ? msg.getParam(1) : "")+")");
 		} else {
 			u.send(msg);
 			u.getSession().closeLink("Killed ("+(msg.getParamCount() > 1 ? msg.getParam(1) : "")+")");
@@ -432,6 +486,14 @@ final class ServerLink {
 		}
 		String target = msg.getParam(0);
 		if( IrcSyntax.looksLikeChannel(target) ) {
+			// the server of the sender checked who may speak; the members here are told, and the servers beyond
+			IrcChannel ch = node.findChannel(target);
+			if( ch != null ) {
+				ch.sendFrom(from, cmd, Arrays.asList(ch.getName(), msg.getParam(1)), from);
+				for (ClientSession link : ch.linksWithMembers(session)) {
+					link.send(msg);
+				}
+			}
 			return;
 		}
 		IrcUser to = node.findUser(target);
@@ -450,6 +512,10 @@ final class ServerLink {
 
 	// :nick MODE nick +i-w, the user modes of a user of another server
 	private void mode(IrcMessage msg) {
+		if( msg.getParamCount() >= 2 && IrcSyntax.looksLikeChannel(msg.getParam(0)) ) {
+			channelMode(msg);
+			return;
+		}
 		RemoteUser u = userOrigin(msg);
 		if( u == null || msg.getParamCount() < 2 || !node.getCaseMapping().equals(msg.getParam(0), u.getNickname()) ) {
 			return;
@@ -462,6 +528,242 @@ final class ServerLink {
 				u.setMode(c);
 			} else {
 				u.clearMode(c);
+			}
+		}
+		node.sendToLinks(msg, session);
+	}
+
+	// ------------------------------------------------------------------ channels of the other servers (RFC 2813 section 4.2)
+
+	// the user, or the server, a channel message comes from: the user as the member to tell the channel from, else null
+	private RemoteUser channelUser(IrcMessage msg) {
+		RemoteUser u = userOrigin(msg);
+		return u;
+	}
+
+	private void leave(IrcChannel ch, IrcUser u) {
+		boolean last = ch.remove(u);
+		u.left(ch);
+		if( last ) {
+			node.channelEmptied(ch);
+		}
+	}
+
+	// :nick JOIN channel[^Gmodes]
+	private void join(IrcMessage msg) {
+		RemoteUser u = channelUser(msg);
+		if( u == null || msg.getParamCount() < 1 ) {
+			return;
+		}
+		String name = msg.getParam(0);
+		String modes = "";
+		int bell = name.indexOf('\u0007');
+		if( bell >= 0 ) {
+			modes = name.substring(bell+1);
+			name = name.substring(0, bell);
+		}
+		if( !IrcSyntax.isChannelName(name) || name.charAt(0) == '&' ) {
+			return;
+		}
+		while( true ) {
+			IrcChannel ch = node.channelToJoin(name);
+			synchronized (ch) {
+				if( ch.isGone() ) {
+					continue;
+				}
+				if( ch.isMember(u) ) {
+					return;
+				}
+				ch.addRemote(u, modes.indexOf('o') >= 0 && !ch.isModeless() || modes.indexOf('O') >= 0 && ch.isSafe(), modes.indexOf('v') >= 0,
+						modes.indexOf('O') >= 0 && ch.isSafe());
+				u.joined(ch);
+				ch.announce(u, null, "JOIN", Collections.singletonList(ch.getName()));
+			}
+			break;
+		}
+		node.sendToLinks(msg, session);
+	}
+
+	// :server NJOIN channel :[@@|@][+]nick,...
+	private void njoin(IrcMessage msg) {
+		if( origin(msg) == null || msg.getParamCount() < 2 || !IrcSyntax.isChannelName(msg.getParam(0)) || msg.getParam(0).charAt(0) == '&' ) {
+			return;
+		}
+		String name = msg.getParam(0);
+		for (String item : msg.getParam(1).split(",")) {
+			boolean creator = item.startsWith("@@");
+			String rest = creator ? item.substring(2) : item;
+			boolean op = creator || rest.startsWith("@");
+			if( rest.startsWith("@") ) {
+				rest = rest.substring(1);
+			}
+			boolean voice = rest.startsWith("+");
+			if( voice ) {
+				rest = rest.substring(1);
+			}
+			IrcUser u = node.findUser(rest);
+			if( !(u instanceof RemoteUser) ) {
+				// a nickname that isn't known (it is gone) or is one of ours: nothing to join
+				continue;
+			}
+			while( true ) {
+				IrcChannel ch = node.channelToJoin(name);
+				synchronized (ch) {
+					if( ch.isGone() ) {
+						continue;
+					}
+					if( !ch.isMember(u) ) {
+						ch.addRemote(u, op && !ch.isModeless(), voice, creator && ch.isSafe());
+						u.joined(ch);
+						ch.announce(u, null, "JOIN", Collections.singletonList(ch.getName()));
+					}
+				}
+				break;
+			}
+		}
+		node.sendToLinks(msg, session);
+	}
+
+	// :nick PART channel [:reason]
+	private void part(IrcMessage msg) {
+		RemoteUser u = channelUser(msg);
+		IrcChannel ch = u == null || msg.getParamCount() < 1 ? null : node.findChannel(msg.getParam(0));
+		if( ch == null ) {
+			return;
+		}
+		synchronized (ch) {
+			if( !ch.isMember(u) ) {
+				return;
+			}
+			ch.announce(u, null, "PART", msg.getParams());
+			leave(ch, u);
+		}
+		node.sendToLinks(msg, session);
+	}
+
+	// :nick KICK channel nick :comment
+	private void kick(IrcMessage msg) {
+		RemoteUser u = channelUser(msg);
+		IrcChannel ch = u == null || msg.getParamCount() < 2 ? null : node.findChannel(msg.getParam(0));
+		if( ch == null ) {
+			return;
+		}
+		synchronized (ch) {
+			IrcUser target = node.findUser(msg.getParam(1));
+			if( !ch.isMember(u) || target == null || !ch.isMember(target) ) {
+				return;
+			}
+			ch.announce(u, target, "KICK", msg.getParams());
+			leave(ch, target);
+		}
+		node.sendToLinks(msg, session);
+	}
+
+	// :nick TOPIC channel :text
+	private void topic(IrcMessage msg) {
+		RemoteUser u = channelUser(msg);
+		IrcChannel ch = u == null || msg.getParamCount() < 2 ? null : node.findChannel(msg.getParam(0));
+		if( ch == null ) {
+			return;
+		}
+		synchronized (ch) {
+			ch.setTopic(msg.getParam(1), u.getNickname());
+			ch.sendFrom(u, "TOPIC", Arrays.asList(ch.getName(), msg.getParam(1)), null);
+		}
+		node.sendToLinks(msg, session);
+	}
+
+	// :nick INVITE target channel
+	private void invite(IrcMessage msg) {
+		RemoteUser from = channelUser(msg);
+		if( from == null || msg.getParamCount() < 2 ) {
+			return;
+		}
+		IrcUser to = node.findUser(msg.getParam(0));
+		if( to == null ) {
+			return;
+		}
+		if( to instanceof RemoteUser ) {
+			to.send(msg);
+			return;
+		}
+		IrcChannel ch = node.findChannel(msg.getParam(1));
+		if( ch != null ) {
+			synchronized (ch) {
+				ch.invite(to);
+			}
+		}
+		to.send(IrcMessage.of(from.getPrefix(), "INVITE", Arrays.asList(to.getNickname(), msg.getParam(1))));
+	}
+
+	// :nick|server MODE channel modes [params]: what the other server did, applied as it is (it checked who may)
+	private void channelMode(IrcMessage msg) {
+		RemoteUser u = userOrigin(msg);
+		RemoteServer s = u == null ? origin(msg) : null;
+		IrcChannel ch = node.findChannel(msg.getParam(0));
+		if( ch == null || (u == null && s == null) ) {
+			return;
+		}
+		synchronized (ch) {
+			int next = 2;
+			boolean adding = true;
+			for (char c : msg.getParam(1).toCharArray()) {
+				if( c == '+' || c == '-' ) {
+					adding = c == '+';
+					continue;
+				}
+				String arg = null;
+				if( "ovbeIk".indexOf(c) >= 0 || (c == 'l' && adding) ) {
+					arg = next < msg.getParamCount() ? msg.getParam(next++) : null;
+				}
+				switch (c) {
+					case 'o':
+					case 'v': {
+						IrcUser target = arg == null ? null : node.findUser(arg);
+						IrcChannel.Member m = target == null ? null : ch.member(target);
+						if( m != null ) {
+							if( c == 'o' ) {
+								m.op = adding;
+							} else {
+								m.voice = adding;
+							}
+						}
+						break;
+					}
+					case 'b':
+					case 'e':
+					case 'I':
+						if( arg != null ) {
+							if( adding ) {
+								ch.addMask(c, arg);
+							} else {
+								ch.removeMask(c, arg);
+							}
+						}
+						break;
+					case 'k':
+						ch.setKey(adding ? arg : null);
+						break;
+					case 'l': {
+						int limit = 0;
+						try {
+							limit = adding && arg != null ? Integer.parseInt(arg) : 0;
+						} catch (NumberFormatException e) {
+							// no limit
+						}
+						ch.setLimit(limit);
+						break;
+					}
+					default:
+						if( IrcChannel.FLAG_MODES.indexOf(c) >= 0 ) {
+							ch.setFlag(c, adding);
+						}
+				}
+			}
+			if( u != null ) {
+				ch.sendFrom(u, "MODE", msg.getParams(), null);
+			} else {
+				ch.send(IrcMessage.of(Prefix.server(s.getName()), "MODE", msg.getParams()), null);
 			}
 		}
 		node.sendToLinks(msg, session);

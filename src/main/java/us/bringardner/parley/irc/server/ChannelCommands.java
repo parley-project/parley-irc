@@ -857,6 +857,15 @@ class ChannelCommands {
 		u.getSession().getNode().sendToLinks(nickMessage.withPrefix(Prefix.server(nickMessage.getPrefix().getName())), null);
 	}
 
+	/** A user of another server has a new nickname: the users of this server who share a channel with it are told */
+	static void nickChangedRemote(RemoteUser u, IrcMessage nickMessage) {
+		for (IrcUser other : neighbours(u)) {
+			if( !(other instanceof RemoteUser) ) {
+				other.send(nickMessage);
+			}
+		}
+	}
+
 	/** Take the user off every channel, telling the others on them once each with QUIT */
 	static void quit(IrcUser u, String reason) {
 		Set<IrcUser> others = new LinkedHashSet<IrcUser>();
@@ -889,6 +898,10 @@ class ChannelCommands {
 			}
 		}
 		// the other servers drop the user too, once (this runs again when the connection closes)
+		if( u instanceof RemoteUser ) {
+			// its own server told them
+			return;
+		}
 		IrcNode node = u.getSession().getNode();
 		if( node.findUser(u.getNickname()) == u ) {
 			node.sendToLinks(q.withPrefix(Prefix.server(u.getNickname())), null);

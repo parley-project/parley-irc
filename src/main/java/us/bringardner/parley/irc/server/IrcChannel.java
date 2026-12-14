@@ -27,6 +27,7 @@ package us.bringardner.parley.irc.server;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -243,9 +244,64 @@ public class IrcChannel {
 		IrcMessage real = IrcMessage.of(from.getPrefix(), command, params);
 		IrcMessage masked = isAnonymous() ? IrcMessage.of(ANONYMOUS, command, params) : real;
 		for (IrcUser u : members.keySet()) {
-			if( u != except ) {
+			if( u != except && !(u instanceof RemoteUser) ) {
 				u.send(u == from ? real : masked);
 			}
+		}
+		forward(from, command, params);
+	}
+
+	/** @return true for a channel of this server alone: '&' channels are never told to other servers (RFC 2811 section 2.1) */
+	public boolean isLocalOnly() {
+		return getName().charAt(0) == '&';
+	}
+
+	/** @return the links toward the servers of this channel's remote members, but the one given */
+	synchronized java.util.Set<ClientSession> linksWithMembers(ClientSession except) {
+		java.util.Set<ClientSession> ret = new java.util.LinkedHashSet<ClientSession>();
+		for (IrcUser u : members.keySet()) {
+			if( u instanceof RemoteUser ) {
+				ClientSession link = ((RemoteUser)u).getServer().getLink();
+				if( link != except ) {
+					ret.add(link);
+				}
+			}
+		}
+		return ret;
+	}
+
+	/**
+	 * Tell the other servers what a user of this server did on the channel (RFC 2813 sections 4.2 and
+	 * 4.3): the user is named by the nickname alone. Messages go to the servers that have members, the rest
+	 * to every server. A JOIN that makes the channel carries the creator's modes (section 4.2.1).
+	 */
+	private void forward(IrcUser from, String command, List<String> params) {
+		if( from instanceof RemoteUser || isLocalOnly() || from.getSession() == null ) {
+			return;
+		}
+		List<String> out = params;
+		if( command.equals("JOIN") && members.size() == 1 && !isModeless() ) {
+			out = Collections.singletonList(getName()+"\u0007"+(isSafe() ? "O" : "o"));
+		}
+		IrcMessage msg = IrcMessage.of(us.bringardner.parley.irc.protocol.Prefix.server(from.getNickname()), command, out);
+		if( command.equals("PRIVMSG") || command.equals("NOTICE") ) {
+			for (ClientSession link : linksWithMembers(null)) {
+				link.send(msg);
+			}
+		} else {
+			node.sendToLinks(msg, null);
+		}
+	}
+
+	/** Add a member of another server with the modes its server told (NJOIN, RFC 2813 section 4.2.2) */
+	synchronized void addRemote(IrcUser u, boolean op, boolean voice, boolean creator) {
+		Member m = new Member();
+		m.op = op || creator;
+		m.voice = voice;
+		m.creator = creator;
+		members.put(u, m);
+		if( creator ) {
+			setCreator(u);
 		}
 	}
 
@@ -263,12 +319,13 @@ public class IrcChannel {
 		if( also != null && also != from ) {
 			also.send(real);
 		}
+		forward(from, command, params);
 	}
 
 	/** Queue a message for every member but one (null: all) */
 	synchronized void send(IrcMessage msg, IrcUser except) {
 		for (IrcUser u : members.keySet()) {
-			if( u != except ) {
+			if( u != except && !(u instanceof RemoteUser) ) {
 				u.send(msg);
 			}
 		}

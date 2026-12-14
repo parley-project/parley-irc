@@ -174,7 +174,7 @@ class OperatorCommands {
 				Arrays.asList(target.getNickname(), node.getName()+"!"+u.getNickname()+" ("+comment+")"));
 		if( target instanceof RemoteUser ) {
 			// every server drops the user; its own server disconnects it (RFC 2813 section 5.6)
-			node.removeUser(target);
+			node.dropRemoteUser((RemoteUser)target, "Killed ("+u.getNickname()+" ("+comment+"))");
 			node.sendToLinks(kill.withPrefix(Prefix.server(u.getNickname())), null);
 			return;
 		}
