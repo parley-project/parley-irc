@@ -550,6 +550,13 @@ public class ClientSession implements INioHandler {
 		}
 		user = u;
 		node.addUser(u);
+		// the other servers get to know the service (RFC 2813 section 4.1.4), those the distribution mask lets
+		for (ClientSession link : node.getLinks()) {
+			ServerLink l = link.getLink();
+			if( l.distributionAllows(u, node.getName()) && l.distributionAllows(u, l.getPeer().getName()) ) {
+				link.send(ServerLink.serviceMessage(u, 1, 1));
+			}
+		}
 		String name = node.getName();
 		String version = node.getVersion();
 		numeric(Numeric.RPL_YOURESERVICE, "You are service "+n);

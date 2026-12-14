@@ -12,6 +12,11 @@
 
 ### Added
 
+- **Stage 3, services across links** (RFC 2813 sections 4.1.4 and 5.3.2; decision D93): a service is told to the other servers with
+  `SERVICE name token distribution type hopcount :info` (in the burst after the users, and when it registers), kept from servers
+  its distribution mask doesn't match, passed on only to servers it matches, and removed by QUIT or when its link goes. SERVLIST
+  shows the server and hop count of a service of another server; SQUERY reaches a service of another server (`name` or
+  `name@server`, 402 for a server that isn't known, 408 when the service isn't on it) and a user of another server can SQUERY a service here.
 - **Stage 3 step (e), scripted interop** (decision D91): `Stage3InteropTest` has a scripted peer that speaks RFC 2813 the way ngIRCd
   does (version `0210-IRC+` with a flag list, a server behind the peer, users, then channels with NJOIN, PING, ERROR). It proves the
   RFC text, not ngIRCd itself.
@@ -52,7 +57,7 @@
   the local users are announced and their nickname changes and quits passed to every link. The same nickname on two
   servers kills both users (no timestamps); a message from a user that belongs to another link is a KILL for it.
   A split removes the users behind it. `WHOIS`, `WHO` and `LUSERS` show the user's server. Channels come with
-  step (b2); `SERVICE` between servers is not built.
+  step (b2).
 - **Stage 3 step (a), server links** (RFC 2813 sections 4.1 and 5.3, RFC 2810; decisions D72 to D76): a
   connection that sends PASS (with its version and flags) and then SERVER is a link to another server, on the
   same port as users. The peer logs in as the principal named by the server name, with the PASS password, and

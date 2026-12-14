@@ -69,8 +69,13 @@ class ServiceCommands {
 		if( at >= 0 ) {
 			String server = target.substring(at+1);
 			target = target.substring(0, at);
-			if( !node.getCaseMapping().equals(server, node.getName()) ) {
+			if( !node.getCaseMapping().equals(server, node.getName()) && node.findServer(server) == null ) {
 				numeric(Numeric.ERR_NOSUCHSERVER, server, "No such server");
+				return;
+			}
+			IrcUser named = node.findUser(target);
+			if( named != null && named.isService() && !node.getCaseMapping().equals(server, named.getServerName(node.getName())) ) {
+				numeric(Numeric.ERR_NOSUCHSERVICE, target, "No such service");
 				return;
 			}
 		}
@@ -95,7 +100,7 @@ class ServiceCommands {
 			IrcUser.ServiceInfo info = s.getService();
 			if( Masks.matches(mask, s.getNickname(), node.getCaseMapping())
 					&& (type.equals("*") || node.getCaseMapping().equals(type, info.getType())) ) {
-				numeric(Numeric.RPL_SERVLIST, s.getNickname(), node.getName(), info.getDistribution(), info.getType(), "0", info.getInfo());
+				numeric(Numeric.RPL_SERVLIST, s.getNickname(), s.getServerName(node.getName()), info.getDistribution(), info.getType(), Integer.toString(s.getHopCount()), info.getInfo());
 			}
 		}
 		numeric(Numeric.RPL_SERVLISTEND, mask, type, "End of service listing");

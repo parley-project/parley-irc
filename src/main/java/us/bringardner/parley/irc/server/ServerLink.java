@@ -33,6 +33,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import us.bringardner.parley.irc.protocol.IrcMessage;
+import us.bringardner.parley.irc.protocol.Masks;
 import us.bringardner.parley.irc.protocol.IrcSyntax;
 import us.bringardner.parley.irc.protocol.Prefix;
 
@@ -108,8 +109,14 @@ final class ServerLink {
 			}
 		}
 		// then the users (RFC 2813 section 5.3.2)
+		// (the services after the users: NICK and SERVICE are both clients, section 5.3.2)
 		for (IrcUser u : node.getUsers()) {
 			session.send(nickMessage(u, u.getHopCount()+1, u instanceof RemoteUser ? tokenFor(((RemoteUser)u).getServer()) : 1));
+		}
+		for (IrcUser s : node.getServices()) {
+			if( distributionAllows(s, peer.getName()) ) {
+				session.send(serviceMessage(s, s.getHopCount()+1, s instanceof RemoteUser ? tokenFor(((RemoteUser)s).getServer()) : 1));
+			}
 		}
 		burstChannels();
 		for (ClientSession other : node.getLinks()) {
@@ -154,6 +161,21 @@ final class ServerLink {
 	}
 
 	/** RFC 2813 section 4.1.3: {@code NICK nickname hopcount username host servertoken umode realname} */
+	/** RFC 2813 section 4.1.4: {@code SERVICE servicename servertoken distribution type hopcount :info} */
+	static IrcMessage serviceMessage(IrcUser s, int hopCount, int token) {
+		IrcUser.ServiceInfo info = s.getService();
+		return IrcMessage.of(null, "SERVICE", Arrays.asList(s.getNickname(), Integer.toString(token), info.getDistribution(),
+				info.getType(), Integer.toString(hopCount), info.getInfo()));
+	}
+
+	/**
+	 * RFC 2813 section 4.1.4: a server may know a service only if every server on the way to it matches the
+	 * distribution mask. The server that sends it checks the server it sends to (and itself, for a service of its own).
+	 */
+	boolean distributionAllows(IrcUser service, String serverName) {
+		return Masks.matches(service.getService().getDistribution(), serverName, node.getCaseMapping());
+	}
+
 	static IrcMessage nickMessage(IrcUser u, int hopCount, int token) {
 		return IrcMessage.of(null, "NICK", Arrays.asList(u.getNickname(), Integer.toString(hopCount), u.getUser(), u.getHost(),
 				Integer.toString(token), u.getModes(), u.getRealName()));
@@ -187,6 +209,12 @@ final class ServerLink {
 				break;
 			case "NICK":
 				nick(msg);
+				break;
+			case "SERVICE":
+				service(msg);
+				break;
+			case "SQUERY":
+				squery(msg);
 				break;
 			case "QUIT":
 				quit(msg);
@@ -432,6 +460,61 @@ final class ServerLink {
 	}
 
 	// :old NICK new, from the user's server
+	// :server SERVICE name token distribution type hopcount :info (RFC 2813 section 4.1.4)
+	private void service(IrcMessage msg) {
+		if( msg.getParamCount() < 6 ) {
+			session.closeLink("Bad SERVICE message");
+			return;
+		}
+		String nick = msg.getParam(0);
+		int hops;
+		int token;
+		try {
+			token = Integer.parseInt(msg.getParam(1));
+			hops = Integer.parseInt(msg.getParam(4));
+		} catch (NumberFormatException e) {
+			hops = -1;
+			token = -1;
+		}
+		RemoteServer on = inTokens.get(token);
+		if( !IrcSyntax.isNickname(nick, Math.max(node.getNickLength(), IrcSyntax.RFC_NICKNAME_LENGTH)) || nick.equalsIgnoreCase("anonymous")
+				|| hops < 1 || on == null ) {
+			session.closeLink("Bad SERVICE message");
+			return;
+		}
+		RemoteUser u = new RemoteUser(on, hops, nick, nick, on.getName(), msg.getParam(5));
+		u.becomeService(msg.getParam(2), msg.getParam(3), msg.getParam(5));
+		if( node.findUser(nick) != null ) {
+			collision(nick, null);
+			return;
+		}
+		node.releaseReserved(nick);
+		node.addRemoteUser(u);
+		for (ClientSession other : node.getLinks()) {
+			if( other != session && other.getLink().distributionAllows(u, other.getLink().peer.getName()) ) {
+				other.send(serviceMessage(u, hops+1, other.getLink().tokenFor(on)));
+			}
+		}
+	}
+
+	// :nick SQUERY service :text, from a user of another server
+	private void squery(IrcMessage msg) {
+		RemoteUser from = userOrigin(msg);
+		if( from == null || msg.getParamCount() < 2 ) {
+			return;
+		}
+		IrcUser to = node.findUser(msg.getParam(0));
+		if( to == null || !to.isService() ) {
+			from.send(IrcMessage.numeric(node.getPrefix(), us.bringardner.parley.irc.protocol.Numeric.ERR_NOSUCHSERVICE, from.getNickname(), msg.getParam(0), "No such service"));
+			return;
+		}
+		if( to instanceof RemoteUser ) {
+			to.send(msg);
+		} else {
+			to.send(IrcMessage.of(from.getPrefix(), "SQUERY", Arrays.asList(to.getNickname(), msg.getParam(1))));
+		}
+	}
+
 	private void changeNick(IrcMessage msg) {
 		RemoteUser u = userOrigin(msg);
 		if( u == null || msg.getParamCount() < 1 ) {
