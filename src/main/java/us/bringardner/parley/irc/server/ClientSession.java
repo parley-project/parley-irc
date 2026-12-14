@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Locale;
 
 import us.bringardner.parley.irc.protocol.IrcFormatException;
+import us.bringardner.parley.io.compress.Compression;
 import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.irc.protocol.IrcSyntax;
 import us.bringardner.parley.irc.protocol.Masks;
@@ -101,10 +102,6 @@ public class ClientSession implements INioHandler {
 	private String passVersion;
 	private String passFlags;
 	private String passOptions;
-	// RFC 2813 section 5.3.1.1: set once the link is compressed
-	private final Object compressLock = new Object();
-	private LinkCompression.Out compressOut;
-	private LinkCompression.In compressIn;
 	private String userName;
 	private String realName;
 	private int userModeBits;
@@ -313,7 +310,6 @@ public class ClientSession implements INioHandler {
 			l.cut(quitReason == null ? "Connection closed" : quitReason);
 		}
 		n.releaseNick(this, nick);
-		endCompression();
 		if( outgoing != null && !server.isStopping() ) {
 			LinkDialer d = server.getDialer();
 			if( d != null ) {
@@ -917,11 +913,7 @@ public class ClientSession implements INioHandler {
 			ByteBuffer bytes = msg.toBytes();
 			sentMessages.incrementAndGet();
 			sentBytes.addAndGet(bytes.remaining());
-			// one thread at a time, so that the messages are compressed in the order they are written
-			synchronized (compressLock) {
-				LinkCompression.Out out = compressOut;
-				c.write(out == null ? bytes : out.compress(bytes));
-			}
+			c.write(bytes);
 		} catch (IOException e) {
 			// closed or closing
 		}
@@ -968,33 +960,22 @@ public class ClientSession implements INioHandler {
 
 	/**
 	 * RFC 2813 section 5.3.1.1: from here on what is sent and what is received is compressed. The last message that
-	 * isn't is the SERVER of the server that answers (decision D96).
+	 * isn't is the SERVER of the server that answers (decision D96). The connection does the work (decision D101).
 	 */
 	void startCompression() {
 		INioConnection c = connection;
-		synchronized (compressLock) {
-			compressOut = new LinkCompression.Out();
-			compressIn = new LinkCompression.In(c.getDecoder());
-			c.setDecoder(compressIn);
+		try {
+			c.startCompression(Compression.DEFLATE);
+		} catch (IOException | RuntimeException e) {
+			server.logInfo("The link can't be compressed: "+e);
+			closeLink("Link can't be compressed");
 		}
 	}
 
 	/** @return true if the link is compressed */
 	boolean isCompressed() {
-		return compressOut != null;
-	}
-
-	private void endCompression() {
-		synchronized (compressLock) {
-			if( compressOut != null ) {
-				compressOut.end();
-				compressOut = null;
-			}
-		}
-		LinkCompression.In in = compressIn;
-		if( in != null ) {
-			in.end();
-		}
+		INioConnection c = connection;
+		return c != null && c.getCompression() != null;
 	}
 
 	/** @return what this connection is as a link to another server, or null if it isn't one */

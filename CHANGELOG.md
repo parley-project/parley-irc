@@ -12,6 +12,12 @@
 
 ### Added
 
+- **Stage 5, link compression uses the framework** (decisions D100, D101): `LinkCompression` is gone. A compressed link calls
+  `INioConnection.startCompression(Compression.DEFLATE)` (parley-net, with parley-io's `Compression`), which orders the
+  compressed writes, inflates the input within the connection's input buffer, and frees the compressor when the link closes.
+  What goes on the wire is the same (one zlib stream each way, started after the SERVER of the server that answers). Needs the
+  parley-io and parley-net branches `compression-io` and `compression-net`.
+
 - **Stage 4, MODE parameters** (decision D99): a channel MODE that needs its parameter (+k, +l, +o, +v, -o, -v) without it answers 461
   (RFC 1459 section 4.2.3.1, RFC 2812 section 3.2.3); it used to be ignored.
 
