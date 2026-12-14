@@ -178,4 +178,23 @@ class Stage4AuditTest extends ServerTestBase {
 		assertTrue(has(ask(o, "TRACE"), "262"));
 		o.close();
 	}
+
+	@Test
+	void aChannelModeThatNeedsAParameterAnswers461WithoutIt() throws Exception {
+		IrcServer s = start(nodeSettings());
+		TestClient a = register(s, "alice");
+		a.send("JOIN #c");
+		a.readCommand("366");
+		for (String m : new String[] { "+k", "+l", "+o", "+v", "-o", "-v" }) {
+			List<IrcMessage> got = ask(a, "MODE #c "+m);
+			assertTrue(has(got, "461"), m);
+			assertEquals(false, has(got, "MODE"), m);
+		}
+		// with the parameter, and the ones that need none, nothing changes
+		assertEquals(false, has(ask(a, "MODE #c +k key"), "461"));
+		assertEquals(false, has(ask(a, "MODE #c -k"), "461"));
+		assertEquals(false, has(ask(a, "MODE #c -l"), "461"));
+		assertEquals(false, has(ask(a, "MODE #c +b"), "461"));
+		a.close();
+	}
 }

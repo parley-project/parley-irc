@@ -355,8 +355,13 @@ class ChannelCommands {
 					continue;
 				}
 				if( takesArg ) {
+					if( arg == null && (c == 'o' || c == 'v' || (adding && (c == 'k' || c == 'l'))) ) {
+						// RFC 1459 section 4.2.3.1 and RFC 2812 section 3.2.3: a mode that needs its parameter, without it (decision D99)
+						numeric(Numeric.ERR_NEEDMOREPARAMS, "MODE", "Not enough parameters");
+						continue;
+					}
 					if( arg == null && c != 'k' ) {
-						// +o, +v, +l without their parameter: nothing to do
+						// -l and the lists: nothing to do
 						continue;
 					}
 					if( withParams >= MAX_MODE_PARAMS ) {

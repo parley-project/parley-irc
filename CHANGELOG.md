@@ -12,6 +12,9 @@
 
 ### Added
 
+- **Stage 4, MODE parameters** (decision D99): a channel MODE that needs its parameter (+k, +l, +o, +v, -o, -v) without it answers 461
+  (RFC 1459 section 4.2.3.1, RFC 2812 section 3.2.3); it used to be ignored.
+
 - **Stage 4, RFC 1459 audit** (decision D97): SUMMON and USERS answer 445 and 446 (disabled, as RFC 2812 sections 4.5 and 4.6 allow;
   411 for SUMMON with no user, 402 for another server). TRACE (RFC 2812 section 3.4.8, RFC 1459 section 4.3.6): the links as 206, the
   local users as 205 and 204 for an operator only, ended by 262; a user or a server of another server gets the next link (200); 402 for
