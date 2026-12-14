@@ -12,6 +12,11 @@
 
 ### Added
 
+- **Stage 5, `node.properties` is read by the framework** (decisions D100, D106): `IrcNode.open` reads the file with core's
+  `BaseObject.readSettingsFile`, as every Parley settings file is read. A `parley.include=other.properties` line brings in another
+  file (the settings after it win; the name may have `${name}` variables), a missing include or a variable without a value stops
+  the node with an error that names the file, the warning for an unknown setting names the file it is in, and a file that isn't
+  UTF-8 is read as ISO-8859-1 and a byte-order mark is ignored. Values are not changed: `${` in a value stays as written.
 - **Stage 5, link retries back off** (decisions D100, D105): an automatic dial that fails, or a link that ends before the server
   answers (a refused password, say), is tried again after `linkRetry` seconds, then twice that, and so on up to the new setting
   `<prefix>.linkRetryMax` (default 600 seconds); a link that comes up ends it. Each server it may dial has its own parley-net

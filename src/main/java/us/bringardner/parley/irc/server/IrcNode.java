@@ -36,6 +36,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
@@ -44,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import us.bringardner.parley.core.BaseObject;
 import us.bringardner.parley.core.BuildInfo;
+import us.bringardner.parley.core.SettingsFile;
 import us.bringardner.parley.core.cache.ExpiringCache;
 import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.io.IoUtils;
@@ -85,6 +87,8 @@ import us.bringardner.parley.irc.protocol.Prefix;
  * <li>{@code adminLocation1}, {@code adminLocation2}, {@code adminEmail}: what ADMIN shows
  *     (none set: 423 ERR_NOADMININFO)</li>
  * </ul>
+ * The settings file is read the way every Parley settings file is: {@code parley.include=other.properties} brings in another file
+ * (the settings after it win), and the warning for an unknown setting names the file it is in.
  * Durations carry their unit (250ms, 30s, 5m, 1h); a bare number is milliseconds. The settings
  * are read once, when the node is made. A name the node doesn't know is logged as a warning, naming
  * the file, and ignored (decision D37), so a misspelled setting doesn't silently give its default.
@@ -248,6 +252,14 @@ public class IrcNode extends BaseObject {
 	 * @throws IOException if the name is missing or not a valid server name, or the MOTD can't be read
 	 */
 	public IrcNode(Properties settings, FileSource folder, PathResolver resolver) throws IOException {
+		this(settings, null, folder, resolver);
+	}
+
+	/**
+	 * A node from settings read from its settings file: {@code origins} says which file each is in (the settings file, or a file it
+	 * includes), as {@link SettingsFile#getOrigins()} does, so a warning can name it.
+	 */
+	private IrcNode(Properties settings, Map<String, String> origins, FileSource folder, PathResolver resolver) throws IOException {
 		if( settings == null ) {
 			settings = new Properties();
 		}
@@ -256,7 +268,7 @@ public class IrcNode extends BaseObject {
 		this.folder = folder;
 		this.resolver = resolver;
 		this.location = folder == null ? null : folder.getChild(SETTINGS_FILE).getAbsolutePath();
-		unknownSettings = findUnknown(settings);
+		unknownSettings = findUnknown(settings, origins);
 		String n = getProperty(PROPERTY_NAME);
 		if( n == null || n.trim().isEmpty() ) {
 			throw new IOException("The IRC node"+where()+" has no "+PROPERTY_NAME);
@@ -305,7 +317,8 @@ public class IrcNode extends BaseObject {
 			synchronized (OPEN) {
 				ret = OPEN.get(key);
 				if( ret == null ) {
-					ret = new IrcNode(load(dir), dir, resolver);
+					SettingsFile file = load(dir);
+					ret = new IrcNode(file.getProperties(), file.getOrigins(), dir, resolver);
 					OPEN.put(key, ret);
 				}
 			}
@@ -313,7 +326,12 @@ public class IrcNode extends BaseObject {
 		return ret;
 	}
 
-	private static Properties load(FileSource dir) throws IOException {
+	/**
+	 * The node's settings file, read the way every Parley settings file is (core's {@link BaseObject#readSettingsFile}):
+	 * {@code parley.include} brings in other files (its name may have {@code ${name}} variables), and the file says which file each
+	 * setting is in
+	 */
+	private static SettingsFile load(FileSource dir) throws IOException {
 		if( !dir.isDirectory() ) {
 			throw new IOException("The IRC node's folder "+dir.getAbsolutePath()+" doesn't exist or isn't a folder");
 		}
@@ -321,11 +339,7 @@ public class IrcNode extends BaseObject {
 		if( !file.exists() ) {
 			throw new IOException("The IRC node's settings file "+file.getAbsolutePath()+" doesn't exist");
 		}
-		Properties ret = new Properties();
-		try (InputStream in = file.getInputStream()) {
-			ret.load(new InputStreamReader(in, StandardCharsets.UTF_8));
-		}
-		return ret;
+		return readSettingsFile(file.toURI().toString());
 	}
 
 	/** A file the node keeps, from the text of the setting that names it */
@@ -333,13 +347,14 @@ public class IrcNode extends BaseObject {
 		return resolver == null ? FileSource.of(text) : resolver.resolve(text);
 	}
 
-	private List<String> findUnknown(Properties settings) {
+	private List<String> findUnknown(Properties settings, Map<String, String> origins) {
 		List<String> ret = new ArrayList<String>();
 		for (String n : new TreeSet<String>(settings.stringPropertyNames())) {
 			if( !KNOWN_SETTINGS.contains(n) ) {
 				ret.add(n);
+				String origin = origins == null ? null : origins.get(n);
 				logWarn("The IRC node's settings"+(location == null ? "" : " file "+location)
-						+" has an unknown setting, "+n+"; it is ignored");
+						+" has an unknown setting, "+n+(origin == null || origin.equals(location) ? "" : " (in "+origin+")")+"; it is ignored");
 			}
 		}
 		return Collections.unmodifiableList(ret);
