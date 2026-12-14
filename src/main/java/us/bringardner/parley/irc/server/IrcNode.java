@@ -111,6 +111,12 @@ public class IrcNode extends BaseObject {
 	public static final String PROPERTY_NICK_DELAY = "nickDelay";
 	/** Seconds a channel that lost an operator to a split stays unavailable (RFC 2811 3.1, 5.1); 0 is off */
 	public static final String PROPERTY_CHANNEL_DELAY = "channelDelay";
+	/**
+	 * Seconds a short name stays unavailable for new safe channels after a safe channel of that name lost members to a split
+	 * (RFC 2811 section 5.2.3, the look-ahead); it only applies with a channel delay, and is never shorter than it. Default 3 days.
+	 */
+	public static final String PROPERTY_SAFE_LOOK_AHEAD = "safeChannelLookAhead";
+	public static final int DEFAULT_SAFE_LOOK_AHEAD = 3*24*3600;
 	/** Seconds without an operator before mode r gives one back (RFC 2811 4.2.7, 5.2.5); 0 is off */
 	public static final String PROPERTY_REOP_DELAY = "reopDelay";
 	public static final String PROPERTY_ADMIN_LOCATION_1 = "adminLocation1";
@@ -178,6 +184,7 @@ public class IrcNode extends BaseObject {
 	private final int whowasSize;
 	private final long nickDelay;
 	private final long channelDelay;
+	private final long safeLookAhead;
 	private final long reopDelay;
 
 	/** A nickname that was in use: what WHOWAS answers (RFC 2812 section 3.6.3) */
@@ -264,6 +271,7 @@ public class IrcNode extends BaseObject {
 		nickDelay = Math.max(0, getIntProperty(PROPERTY_NICK_DELAY, 0))*1000L;
 		channelDelay = Math.max(0, getIntProperty(PROPERTY_CHANNEL_DELAY, 0))*1000L;
 		reopDelay = Math.max(0, getIntProperty(PROPERTY_REOP_DELAY, 0))*1000L;
+		safeLookAhead = Math.max(0, getIntProperty(PROPERTY_SAFE_LOOK_AHEAD, DEFAULT_SAFE_LOOK_AHEAD))*1000L;
 		motd = readMotd();
 	}
 
@@ -496,6 +504,11 @@ public class IrcNode extends BaseObject {
 		return channelDelay/1000;
 	}
 
+	/** @return seconds, as set */
+	public long getSafeLookAhead() {
+		return safeLookAhead/1000;
+	}
+
 	/** @return seconds, as set; 0 is off */
 	public long getReopDelay() {
 		return reopDelay/1000;
@@ -546,6 +559,21 @@ public class IrcNode extends BaseObject {
 			return false;
 		}
 		return true;
+	}
+
+	/**
+	 * A safe channel lost members to a split: no new safe channel gets its short name for the channel delay, or for the look-ahead
+	 * when that is longer (RFC 2811 sections 5.2.2 and 5.2.3). A user of this server can still join the old channel if it is there.
+	 */
+	void delaySafeName(String shortName) {
+		if( channelDelay > 0 ) {
+			delayed.put("!!"+caseMapping.toLowerCase(shortName), now()+Math.max(channelDelay, safeLookAhead));
+		}
+	}
+
+	/** @return true if a new safe channel can't be made with this short name yet */
+	boolean isSafeNameDelayed(String shortName) {
+		return isChannelDelayed("!!"+shortName);
 	}
 
 	/** A user of another server joined the channel: it exists again, and the delay is over (RFC 2811 section 5.1) */
@@ -841,6 +869,9 @@ public class IrcNode extends BaseObject {
 				for (IrcChannel ch : u.getChannels()) {
 					if( ch.getName().charAt(0) == '#' && ch.isOperator(u) ) {
 						lostOp.add(ch);
+					} else if( ch.isSafe() ) {
+						// a safe channel is tracked whoever left it (RFC 2811 section 5.2.2)
+						delaySafeName(ch.getShortName());
 					}
 				}
 				dropRemoteUser((RemoteUser)u, "Net split");
@@ -1015,6 +1046,9 @@ public class IrcNode extends BaseObject {
 	 *         {@link #channelEmptied(IrcChannel)}
 	 */
 	synchronized IrcChannel createSafeChannel(String shortName) {
+		if( isSafeNameDelayed(shortName) ) {
+			return null;
+		}
 		for (IrcChannel c : channels.values()) {
 			if( c.isSafe() && caseMapping.equals(c.getShortName(), shortName) ) {
 				return null;

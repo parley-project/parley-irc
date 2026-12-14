@@ -138,6 +138,11 @@ class ChannelCommands {
 			numeric(Numeric.ERR_UNAVAILRESOURCE, name, "Nick/channel is temporarily unavailable");
 			return;
 		}
+		if( make && node.isSafeNameDelayed(name.substring(2)) ) {
+			// a safe channel of that name lost members to a split (RFC 2811 sections 3.2, 5.2.2 and 5.2.3)
+			numeric(Numeric.ERR_UNAVAILRESOURCE, name, "Nick/channel is temporarily unavailable");
+			return;
+		}
 		IrcChannel made = null;
 		if( make ) {
 			made = node.createSafeChannel(name.substring(2));

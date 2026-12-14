@@ -27,6 +27,7 @@ package us.bringardner.parley.irc.server;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -276,5 +277,94 @@ class Stage3RecoveryTest extends ServerTestBase {
 		assertEquals("bob", mode.getParam(2));
 		assertTrue(safe.isOperator(bobUser));
 		assertNotNull(mode.getPrefix());
+	}
+
+	/** A safe channel with only a user of the other server in it, which is lost to a split */
+	private IrcServer splitSafeChannel(String delaySetting, String delay, TestClock clock) throws Exception {
+		IrcServer s = start(delaySetting, delay, clock);
+		TestClient hub = link(s, HUB_NAME, HUB_PASSWORD);
+		hub.send("NICK carl 1 carlu carl.example.org 1 + :Carl");
+		hub.send(":"+HUB_NAME+" NJOIN !ABCDEtalk :@carl");
+		sync(hub);
+		assertNotNull(s.getNode().findChannel("!ABCDEtalk"));
+		hub.close();
+		await(() -> s.getNode().findUser("carl") == null);
+		return s;
+	}
+
+	@Test
+	void aSafeChannelThatLostMembersToASplitCannotBeMadeAgainForTheDelayAndTheLookAhead() throws Exception {
+		TestClock clock = new TestClock();
+		IrcServer s = splitSafeChannel(IrcNode.PROPERTY_CHANNEL_DELAY, "60", clock);
+		assertNull(s.getNode().findChannel("!ABCDEtalk"));
+		TestClient alice = register(s, "alice");
+		// RFC 2811 section 5.2.2, and 5.2.3's look-ahead keeps it longer than the delay
+		alice.send("JOIN !!talk");
+		alice.readCommand("437");
+		clock.advance(61);
+		alice.send("JOIN !!talk");
+		alice.readCommand("437");
+		// another short name is not touched
+		alice.send("JOIN !!other");
+		alice.readCommand("JOIN");
+		clock.advance(3*24*3600);
+		alice.send("JOIN !!talk");
+		alice.readCommand("JOIN");
+	}
+
+	@Test
+	void theLookAheadIsASetting() throws Exception {
+		TestClock clock = new TestClock();
+		Properties p = nodeSettings();
+		p.setProperty(IrcNode.PROPERTY_CHANNEL_DELAY, "60");
+		p.setProperty(IrcNode.PROPERTY_SAFE_LOOK_AHEAD, "10");
+		IrcNode node = new IrcNode(p);
+		node.setClock(clock);
+		// the name is held for the longer of this and the channel delay (60 seconds here)
+		assertEquals(10, node.getSafeLookAhead());
+		IrcServer s = start(node, new Properties());
+		TestClient hub = link(s, HUB_NAME, HUB_PASSWORD);
+		hub.send("NICK carl 1 carlu carl.example.org 1 + :Carl");
+		hub.send(":"+HUB_NAME+" NJOIN !ABCDEtalk :carl");
+		sync(hub);
+		hub.close();
+		await(() -> s.getNode().findUser("carl") == null);
+		TestClient alice = register(s, "alice");
+		clock.advance(30);
+		alice.send("JOIN !!talk");
+		alice.readCommand("437");
+		clock.advance(31);
+		alice.send("JOIN !!talk");
+		alice.readCommand("JOIN");
+	}
+
+	@Test
+	void withoutAChannelDelayASafeChannelIsNotTracked() throws Exception {
+		TestClock clock = new TestClock();
+		IrcServer s = splitSafeChannel(null, null, clock);
+		TestClient alice = register(s, "alice");
+		alice.send("JOIN !!talk");
+		alice.readCommand("JOIN");
+	}
+
+	@Test
+	void aSafeChannelThatIsStillThereCanBeJoinedWhateverTheDelay() throws Exception {
+		TestClock clock = new TestClock();
+		IrcServer s = start(IrcNode.PROPERTY_CHANNEL_DELAY, "60", clock);
+		TestClient alice = register(s, "alice");
+		alice.send("JOIN !!talk");
+		IrcMessage join = alice.readCommand("JOIN");
+		TestClient hub = link(s, HUB_NAME, HUB_PASSWORD);
+		hub.send("NICK carl 1 carlu carl.example.org 1 + :Carl");
+		hub.send(":"+HUB_NAME+" NJOIN "+join.getParam(0)+" :carl");
+		sync(hub);
+		hub.close();
+		await(() -> s.getNode().findUser("carl") == null);
+		TestClient bob = register(s, "bob");
+		bob.send("JOIN "+join.getParam(0));
+		bob.readCommand("JOIN");
+		// but its short name can't be made again beside it
+		bob.send("JOIN !!talk");
+		bob.readCommand("437");
 	}
 }

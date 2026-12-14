@@ -12,6 +12,10 @@
 
 ### Added
 
+- **Stage 3, safe channels and splits** (RFC 2811 sections 3.2, 5.2.2, 5.2.3 and 5.2.4; decision D95): with a channel delay, a safe
+  channel that loses a member to a split (an operator or not) can't be made again with `!!shortname` for the longer of the
+  delay and `safeChannelLookAhead` (seconds, default 3 days; it is only used with a channel delay); 437 for the user. A safe
+  channel that is still there can be joined as before, and its short name can't be used beside it.
 - **Stage 3, CONNECT and SQUIT for other servers** (RFC 2812 sections 3.4.7 and 3.1.8; decision D94): an operator's
   `CONNECT target port remote` is sent to the first server whose name matches `remote` (402 when none does), which makes the attempt
   (only for a link it has configured), tells the users that want WALLOPS who asked, and answers the operator with NOTICEs. An
