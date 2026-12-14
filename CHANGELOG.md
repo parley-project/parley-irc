@@ -12,6 +12,11 @@
 
 ### Added
 
+- **Stage 3 step (e), TLS on links** (RFC 2813 7.2; decision D90): a link dialed with `link.<name>.secure=true` is TLS from the first byte
+  (RFC 7194) and the other server's certificate is checked against the trust managers (the JVM default, or
+  `SecureBaseObject.setDefaultTrustManagers`) and the host name; a link to an untrusted certificate is not made. A server that
+  takes TLS takes links over it on the same port, as it takes users. Tested with two servers. Not done: interop tests against
+  ngIRCd (it can't be installed in the cloud workspace), zlib compression.
 - **Stage 3 step (d), dialing other servers** (RFC 2813 5.3, RFC 2812 3.4.4, 3.4.5, 3.4.7, 3.7.3; decision D76 and D89):
   the servers this one may dial are settings of the IRC server (`<prefix>.links`, then `<prefix>.link.<name>.host`, `port`, `secure`,
   `password` (a credential reference), `autoConnect`, and `<prefix>.linkRetry`). `CONNECT <name>` (operators) dials one on parley-net's

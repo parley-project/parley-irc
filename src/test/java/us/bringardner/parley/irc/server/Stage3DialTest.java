@@ -70,16 +70,29 @@ class Stage3DialTest extends ServerTestBase {
 
 	/** B is the server that is dialed; A, named hub.example.net, is set to dial it */
 	private IrcServer[] pair(Path dir, String passwordA, boolean auto) throws IOException {
-		IrcServer b = start(nodeSettings());
+		return pair(dir, passwordA, auto, false);
+	}
+
+	/** With {@code tls} B takes TLS from the first byte, with the test certificate (for localhost), and A dials it so */
+	private IrcServer[] pair(Path dir, String passwordA, boolean auto, boolean tls) throws IOException {
+		Properties bSettings = new Properties();
+		if( tls ) {
+			bSettings.setProperty("parley.irc.secure", "true");
+			bSettings.setProperty("parley.irc.keyStoreName", "/test-keystore.p12");
+			bSettings.setProperty("parley.irc.keyStoreType", "PKCS12");
+			bSettings.setProperty("parley.irc.keyStorePassword", "changeit");
+		}
+		IrcServer b = start(new IrcNode(nodeSettings()), bSettings);
 		String p = A_PREFIX+".";
 		String link = p+"link."+B_NAME+".";
 		System.setProperty(p+"links", B_NAME);
-		System.setProperty(link+"host", "127.0.0.1");
+		System.setProperty(link+"host", tls ? "localhost" : "127.0.0.1");
+		System.setProperty(link+"secure", Boolean.toString(tls));
 		System.setProperty(link+"port", Integer.toString(b.getLocalPort()));
 		System.setProperty(link+"password", "@file:"+secret(dir, passwordA));
 		System.setProperty(link+"autoConnect", Boolean.toString(auto));
 		System.setProperty(p+"linkRetry", "1");
-		for (String n : new String[] { "links", "link."+B_NAME+".host", "link."+B_NAME+".port", "link."+B_NAME+".password",
+		for (String n : new String[] { "links", "link."+B_NAME+".host", "link."+B_NAME+".secure", "link."+B_NAME+".port", "link."+B_NAME+".password",
 				"link."+B_NAME+".autoConnect", "linkRetry" }) {
 			setHere.add(p+n);
 		}
@@ -130,6 +143,42 @@ class Stage3DialTest extends ServerTestBase {
 		oper.send("SQUIT "+B_NAME+" :done");
 		await(() -> a.getNode().findServer(B_NAME) == null && b.getNode().findServer(HUB_NAME) == null);
 		await(() -> a.getNode().findUser("bob") == null);
+	}
+
+	private static javax.net.ssl.TrustManager[] trustTheTestCertificate() throws Exception {
+		java.security.KeyStore ks = java.security.KeyStore.getInstance("PKCS12");
+		try (java.io.InputStream in = Stage3DialTest.class.getResourceAsStream("/test-keystore.p12")) {
+			ks.load(in, "changeit".toCharArray());
+		}
+		javax.net.ssl.TrustManagerFactory f = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm());
+		f.init(ks);
+		return f.getTrustManagers();
+	}
+
+	@Test
+	void aLinkOverTlsIsDialedAndMustBeTrusted(@TempDir Path dir) throws Exception {
+		javax.net.ssl.TrustManager[] before = us.bringardner.parley.core.SecureBaseObject.getDefaultTrustManagers();
+		us.bringardner.parley.core.SecureBaseObject.setDefaultTrustManagers(trustTheTestCertificate());
+		try {
+			IrcServer[] ab = pair(dir, HUB_PASSWORD, false, true);
+			TestClient oper = oper(ab[0]);
+			oper.send("CONNECT "+B_NAME);
+			oper.readCommand("NOTICE");
+			await(() -> ab[0].getNode().findServer(B_NAME) != null && ab[1].getNode().findServer(HUB_NAME) != null);
+		} finally {
+			us.bringardner.parley.core.SecureBaseObject.setDefaultTrustManagers(before);
+		}
+	}
+
+	@Test
+	void aLinkOverTlsToACertificateNobodyTrustsMakesNoLink(@TempDir Path dir) throws Exception {
+		IrcServer[] ab = pair(dir, HUB_PASSWORD, false, true);
+		TestClient oper = oper(ab[0]);
+		oper.send("CONNECT "+B_NAME);
+		oper.readCommand("NOTICE");
+		// the second NOTICE says it failed
+		assertTrue(oper.readCommand("NOTICE").getLastParam().contains("failed"));
+		assertNull(ab[0].getNode().findServer(B_NAME));
 	}
 
 	@Test
