@@ -73,7 +73,7 @@ public class ClientSession implements INioHandler {
 	private static final List<String> KNOWN = java.util.Arrays.asList("MOTD", "LUSERS", "MODE",
 			"JOIN", "PART", "TOPIC", "NAMES", "LIST", "INVITE", "KICK", "PRIVMSG", "NOTICE",
 			"AWAY", "ISON", "USERHOST", "WHO", "WHOIS", "WHOWAS", "VERSION", "TIME", "ADMIN", "INFO", "STATS", "WALLOPS",
-			"OPER", "KILL", "SQUERY", "SERVLIST");
+			"OPER", "KILL", "SQUERY", "SERVLIST", "CONNECT", "SQUIT", "LINKS");
 	/** What a service may not do: it is not a user, so it joins no channel (RFC 2812 section 3.1.6) */
 	private static final List<String> NOT_FOR_SERVICES = java.util.Arrays.asList("NICK", "JOIN", "PART", "TOPIC", "INVITE", "KICK");
 	private static final DateTimeFormatter CREATED = DateTimeFormatter.ofPattern("EEE MMM d yyyy 'at' HH:mm:ss 'UTC'", Locale.ROOT).withZone(ZoneOffset.UTC);
@@ -114,8 +114,31 @@ public class ClientSession implements INioHandler {
 	private long floodTimer;
 	private final ArrayDeque<IrcMessage> held = new ArrayDeque<IrcMessage>();
 
+	// Set for a connection this server dialed to link to another server (decision D76), and the password for its PASS
+	private final LinkDialer.Target outgoing;
+	private final String outgoingPassword;
+
+	// What STATS l shows for a link
+	private final java.util.concurrent.atomic.AtomicLong sentMessages = new java.util.concurrent.atomic.AtomicLong();
+	private final java.util.concurrent.atomic.AtomicLong sentBytes = new java.util.concurrent.atomic.AtomicLong();
+	private final java.util.concurrent.atomic.AtomicLong receivedMessages = new java.util.concurrent.atomic.AtomicLong();
+	private final java.util.concurrent.atomic.AtomicLong receivedBytes = new java.util.concurrent.atomic.AtomicLong();
+	private final long opened = System.currentTimeMillis();
+
 	public ClientSession(IrcServer server) {
+		this(server, null, null);
+	}
+
+	/** The session of a connection this server made to link to the server of the target */
+	ClientSession(IrcServer server, LinkDialer.Target outgoing, String password) {
 		this.server = server;
+		this.outgoing = outgoing;
+		this.outgoingPassword = password;
+	}
+
+	/** @return {messages sent, bytes sent, messages received, bytes received, milliseconds open} */
+	long[] getTraffic() {
+		return new long[] {sentMessages.get(), sentBytes.get(), receivedMessages.get(), receivedBytes.get(), System.currentTimeMillis()-opened};
 	}
 
 	// ------------------------------------------------------------------ connection events
@@ -133,6 +156,11 @@ public class ClientSession implements INioHandler {
 		countedUnregistered = true;
 		registrationDue = now()+node.getRegistrationTimeout();
 		updateDeadline();
+		if( outgoing != null ) {
+			// RFC 2813 section 4.1: the server that dials goes first with PASS and SERVER; it logs in as this server's name (D73)
+			send(IrcMessage.of(null, "PASS", java.util.Arrays.asList(outgoingPassword, ServerLink.VERSION, ServerLink.FLAGS)));
+			send(IrcMessage.of(null, "SERVER", java.util.Arrays.asList(node.getName(), "1", "1", node.getDescription())));
+		}
 	}
 
 	/**
@@ -164,6 +192,8 @@ public class ClientSession implements INioHandler {
 			server.logDebug(() -> "Ignoring a bad message from "+host+": "+e.getMessage());
 			return;
 		}
+		receivedMessages.incrementAndGet();
+		receivedBytes.addAndGet(frame.limit());
 		if( pingDue != 0 ) {
 			// Anything from the client shows it is still there
 			pingDue = 0;
@@ -273,6 +303,12 @@ public class ClientSession implements INioHandler {
 			l.cut(quitReason == null ? "Connection closed" : quitReason);
 		}
 		n.releaseNick(this, nick);
+		if( outgoing != null && !server.isStopping() ) {
+			LinkDialer d = server.getDialer();
+			if( d != null ) {
+				d.linkEnded(outgoing);
+			}
+		}
 	}
 
 	// Set the connection's deadline to the first timer due
@@ -307,6 +343,12 @@ public class ClientSession implements INioHandler {
 			return;
 		}
 		String cmd = msg.getCommand().toUpperCase(Locale.ROOT);
+		if( outgoing != null && cmd.equals("ERROR") ) {
+			// the server we dialed refused the link
+			server.logInfo("Link to "+outgoing.name+" refused: "+(msg.getParamCount() > 0 ? msg.getParam(0) : ""));
+			closeLink("Link refused");
+			return;
+		}
 		if( user == null && !BEFORE_REGISTRATION.contains(cmd) ) {
 			if( KNOWN.contains(cmd) ) {
 				numeric(Numeric.ERR_NOTREGISTERED, "You have not registered");
@@ -351,6 +393,9 @@ public class ClientSession implements INioHandler {
 			case "ADMIN":  queries.admin(msg); break;
 			case "INFO":   queries.info(msg); break;
 			case "STATS":  queries.stats(msg); break;
+			case "LINKS":  queries.links(msg); break;
+			case "CONNECT": operators.connect(msg); break;
+			case "SQUIT":  operators.squit(msg); break;
 			case "WALLOPS": queries.wallops(msg); break;
 			case "OPER":   operators.oper(msg); break;
 			case "KILL":   operators.kill(msg); break;
@@ -426,13 +471,22 @@ public class ClientSession implements INioHandler {
 		}
 		String given = password;
 		password = null;
-		OperatorCommands.Login login = operators.login(name, given, IrcNode.PERMISSION_LINK, "SERVER");
-		if( login != OperatorCommands.Login.ALLOWED ) {
-			closeLink(login == OperatorCommands.Login.WRONG ? "Access denied (password mismatch)" : "Access denied (no permission to link)");
-			return;
+		if( outgoing != null ) {
+			// this server dialed: the answer must come from the server it meant to reach (the server that answered
+			// proved itself by its own registry, and by its certificate when the link is secure)
+			if( !node.getCaseMapping().equals(name, outgoing.name) ) {
+				closeLink("Expected server "+outgoing.name+", not "+name);
+				return;
+			}
+		} else {
+			OperatorCommands.Login login = operators.login(name, given, IrcNode.PERMISSION_LINK, "SERVER");
+			if( login != OperatorCommands.Login.ALLOWED ) {
+				closeLink(login == OperatorCommands.Login.WRONG ? "Access denied (password mismatch)" : "Access denied (no permission to link)");
+				return;
+			}
 		}
 		ServerLink l = new ServerLink(this, node);
-		String refused = l.register(name, hops, token, msg.getParam(3), given);
+		String refused = l.register(name, hops, token, msg.getParam(3), given, outgoing == null);
 		if( refused != null ) {
 			closeLink(refused);
 			return;
@@ -828,7 +882,10 @@ public class ClientSession implements INioHandler {
 			return;
 		}
 		try {
-			c.write(msg.toBytes());
+			ByteBuffer bytes = msg.toBytes();
+			sentMessages.incrementAndGet();
+			sentBytes.addAndGet(bytes.remaining());
+			c.write(bytes);
 		} catch (IOException e) {
 			// closed or closing
 		}
@@ -864,6 +921,10 @@ public class ClientSession implements INioHandler {
 	}
 
 	// ------------------------------------------------------------------ for other sessions
+
+	IrcServer getServer() {
+		return server;
+	}
 
 	IrcNode getNode() {
 		return node;

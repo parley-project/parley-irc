@@ -407,8 +407,8 @@ class QueryCommands {
 	}
 
 	/**
-	 * RFC 2812 section 3.4.4: {@code STATS [query [target]]}. Answers l (links: there are none
-	 * until stage 3), m (commands used: command, count, bytes, remote count), o (operator lines:
+	 * RFC 2812 section 3.4.4: {@code STATS [query [target]]}. Answers l (links: one line for each link of this server
+	 * ), m (commands used: command, count, bytes, remote count), o (operator lines:
 	 * operators come from the user registry, so none are listed) and u (uptime); any other
 	 * letter gets only the end of the report.
 	 */
@@ -423,6 +423,14 @@ class QueryCommands {
 					numeric(Numeric.RPL_STATSCOMMANDS, (String)c[0], c[1].toString(), c[2].toString(), "0");
 				}
 				break;
+			case "l":
+				// RFC 2812 section 3.4.4: the links of this server, with what has gone over each
+				for (ClientSession link : node.getLinks()) {
+					long[] t = link.getTraffic();
+					numeric(Numeric.RPL_STATSLINKINFO, link.getLink().getPeer().getName(), "0", Long.toString(t[0]), Long.toString(t[1]/1024),
+							Long.toString(t[2]), Long.toString(t[3]/1024), Long.toString(t[4]/1000));
+				}
+				break;
 			case "u": {
 				long s = Math.max(0, System.currentTimeMillis()-node.getCreated())/1000;
 				numeric(Numeric.RPL_STATSUPTIME, String.format(Locale.ROOT, "Server Up %d days %d:%02d:%02d",
@@ -433,6 +441,26 @@ class QueryCommands {
 				break;
 		}
 		numeric(Numeric.RPL_ENDOFSTATS, query, "End of STATS report");
+	}
+
+	/**
+	 * RFC 2812 section 3.4.5: {@code LINKS [[remote server] server mask]}: the servers of the network this server knows,
+	 * with the hop count and the description. Asking another server is not supported.
+	 */
+	void links(IrcMessage msg) {
+		if( !thisServer(msg, msg.getParamCount() > 1 ? 0 : 1) ) {
+			return;
+		}
+		String mask = msg.getParamCount() > 0 ? msg.getParam(msg.getParamCount()-1) : "*";
+		if( node.getCaseMapping().equals(mask, "*") || Masks.matches(mask, node.getName(), node.getCaseMapping()) ) {
+			numeric(Numeric.RPL_LINKS, mask, node.getName(), "0 "+node.getDescription());
+		}
+		for (RemoteServer s : node.getServers()) {
+			if( Masks.matches(mask, s.getName(), node.getCaseMapping()) ) {
+				numeric(Numeric.RPL_LINKS, mask, s.getName(), s.getHopCount()+" "+s.getInfo());
+			}
+		}
+		numeric(Numeric.RPL_ENDOFLINKS, mask, "End of LINKS list");
 	}
 
 	// ------------------------------------------------------------------ WALLOPS

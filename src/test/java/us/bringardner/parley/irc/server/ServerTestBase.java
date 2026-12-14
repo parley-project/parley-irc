@@ -176,7 +176,7 @@ abstract class ServerTestBase {
 	}
 
 	/** The system properties a serverSettings's settings were put in */
-	private final java.util.Set<String> setHere = new java.util.HashSet<>();
+	protected final java.util.Set<String> setHere = new java.util.HashSet<>();
 
 	static class TestClient {
 		final Socket socket;

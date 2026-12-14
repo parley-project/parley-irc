@@ -80,14 +80,21 @@ public class IrcServer extends NioServer {
 	public static final String PROPERTY_PREFIX = "parley.irc";
 	public static final String PROPERTY_PASSWORD = "password";
 	public static final String PROPERTY_NUMERIC_005 = "numeric005";
+	/** The names of the servers this one may dial, separated by commas (see {@link LinkDialer}) */
+	public static final String PROPERTY_LINKS = "links";
+	/** Seconds before an automatic dial is tried again (default 30) */
+	public static final String PROPERTY_LINK_RETRY = "linkRetry";
 	public static final String NUMERIC_005_ISUPPORT = "isupport";
 	public static final String NUMERIC_005_BOUNCE = "bounce";
 	/** RFC 7194 section 1 */
 	public static final int DEFAULT_PORT = 6667;
+	/** RFC 7194 section 1: the port for TLS from the first byte */
+	public static final int DEFAULT_SECURE_PORT = 6697;
 	/** For {@link us.bringardner.parley.files.credentials.CredentialRequest}s: parley.credentials.irc.* */
 	public static final String CREDENTIALS_ID = "irc";
 
 	private volatile IrcNode node;
+	private volatile LinkDialer dialer;
 	private volatile byte[] password;
 	private volatile boolean isupport = true;
 
@@ -165,6 +172,13 @@ public class IrcServer extends NioServer {
 		}
 		password = readPassword();
 		setMaxIdleTime(n.getPingInterval());
+		LinkDialer old = dialer;
+		if( old != null ) {
+			old.close();
+		}
+		LinkDialer d = new LinkDialer(this);
+		dialer = d;
+		d.start();
 	}
 
 	private byte[] readPassword() throws IOException {
@@ -184,6 +198,20 @@ public class IrcServer extends NioServer {
 		} finally {
 			Arrays.fill(secret, '\0');
 		}
+	}
+
+	/** @return the servers this one may dial (decision D76), null before the server is prepared */
+	LinkDialer getDialer() {
+		return dialer;
+	}
+
+	@Override
+	public void stop() {
+		LinkDialer d = dialer;
+		if( d != null ) {
+			d.close();
+		}
+		super.stop();
 	}
 
 	/** @return the node this server serves, null before it is set or the server starts */

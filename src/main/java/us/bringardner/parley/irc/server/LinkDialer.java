@@ -1,0 +1,289 @@
+/**
+ * <PRE>
+ *
+ * Copyright Tony Bringardner 2026 <A href="http://bringardner.com/tony">Tony Bringardner</A>
+ *
+ *
+ *   Licensed under the Apache License, Version 2.0 (the "License");
+ *   you may not use this file except in compliance with the License.
+ *   You may obtain a copy of the License at
+ *
+ *       <A href="http://www.apache.org/licenses/LICENSE-2.0">http://www.apache.org/licenses/LICENSE-2.0</A>
+ *
+ *   Unless required by applicable law or agreed to in writing, software
+ *   distributed under the License is distributed on an "AS IS" BASIS,
+ *   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *   See the License for the specific language governing permissions and
+ *   limitations under the License.
+ *  </PRE>
+ *
+ *
+ *	@author Tony Bringardner
+ *
+ *
+ */
+package us.bringardner.parley.irc.server;
+
+import java.io.Closeable;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import us.bringardner.parley.files.credentials.CredentialRef;
+import us.bringardner.parley.files.credentials.CredentialRequest;
+import us.bringardner.parley.files.credentials.Credentials;
+import us.bringardner.parley.irc.protocol.IrcMessage;
+import us.bringardner.parley.net.nio.NioClient;
+
+/**
+ * The links this server dials (decision D76, RFC 2813 section 5.3, RFC 2812 section 3.4.7). The servers it
+ * may dial are settings of the IRC server, each by the name of the server it links to:
+ * <ul>
+ * <li>{@code <prefix>.links}: the names, separated by commas</li>
+ * <li>{@code <prefix>.link.<name>.host}: where to connect (required)</li>
+ * <li>{@code <prefix>.link.<name>.port}: the port (default 6667, or 6697 with TLS)</li>
+ * <li>{@code <prefix>.link.<name>.secure}: true for TLS from the first byte (RFC 7194; default false)</li>
+ * <li>{@code <prefix>.link.<name>.password}: where the password for PASS is kept, a credential reference
+ * such as {@code @keychain:...}; never the password itself</li>
+ * <li>{@code <prefix>.link.<name>.autoConnect}: true to dial at start and again after the link ends (default false)</li>
+ * <li>{@code <prefix>.linkRetry}: seconds before an automatic dial is tried again (default 30)</li>
+ * </ul>
+ * The connections are made on parley-net's {@link NioClient} (one for each server, as TLS is a setting of the client) and
+ * are served by a {@link ClientSession} that sends PASS and SERVER first. The only thread is the one that
+ * retries automatic dials, and it exists only when a server has autoConnect.
+ *
+ * @author Tony Bringardner
+ */
+final class LinkDialer implements Closeable {
+
+	/** A server this one may dial */
+	static final class Target {
+		final String name;
+		final String host;
+		final int port;
+		final boolean secure;
+		final String passwordRef;
+		final boolean autoConnect;
+
+		Target(String name, String host, int port, boolean secure, String passwordRef, boolean autoConnect) {
+			this.name = name;
+			this.host = host;
+			this.port = port != 0 ? port : secure ? IrcServer.DEFAULT_SECURE_PORT : IrcServer.DEFAULT_PORT;
+			this.secure = secure;
+			this.passwordRef = passwordRef;
+			this.autoConnect = autoConnect;
+		}
+	}
+
+	private final IrcServer server;
+	private final Map<String, Target> targets = new LinkedHashMap<String, Target>();
+	private final Map<String, NioClient> clients = new LinkedHashMap<String, NioClient>();
+	private final Set<String> dialing = new HashSet<String>();
+	private final long retryMillis;
+	private final ScheduledExecutorService timer;
+	private volatile boolean closed;
+
+	/**
+	 * Read the settings.
+	 *
+	 * @throws IOException if a setting is wrong (a name that isn't a server name, no host, a password that is not a reference)
+	 */
+	LinkDialer(IrcServer server) throws IOException {
+		this.server = server;
+		String list = server.getProperty(server.propertyName(IrcServer.PROPERTY_LINKS));
+		boolean auto = false;
+		if( list != null ) {
+			for (String name : list.split(",")) {
+				name = name.trim();
+				if( name.isEmpty() ) {
+					continue;
+				}
+				String p = server.propertyName("link."+name+".");
+				if( !us.bringardner.parley.irc.protocol.IrcSyntax.isServerName(name) ) {
+					throw new IOException(server.propertyName(IrcServer.PROPERTY_LINKS)+" names "+name+", which is not a server name");
+				}
+				String host = server.getProperty(p+"host");
+				if( host == null || host.trim().isEmpty() ) {
+					throw new IOException("The link to "+name+" has no host: set "+p+"host");
+				}
+				int port = 0;
+				String portText = server.getProperty(p+"port");
+				if( portText != null && !portText.trim().isEmpty() ) {
+					try {
+						port = Integer.parseInt(portText.trim());
+					} catch (NumberFormatException e) {
+						throw new IOException(p+"port is "+portText+": it must be a number");
+					}
+				}
+				String ref = server.getProperty(p+"password");
+				if( ref != null && !ref.isEmpty() && !CredentialRef.isReference(ref) ) {
+					throw new IOException(p+"password must name where the password is kept (@keychain:..., @file:..., @env:...), not hold it");
+				}
+				boolean autoConnect = Boolean.parseBoolean(server.getProperty(p+"autoConnect", "false").trim());
+				auto |= autoConnect;
+				targets.put(name.toLowerCase(Locale.ROOT), new Target(name, host.trim(), port,
+						Boolean.parseBoolean(server.getProperty(p+"secure", "false").trim()), ref == null || ref.isEmpty() ? null : ref, autoConnect));
+			}
+		}
+		long retry = 30;
+		String r = server.getProperty(server.propertyName(IrcServer.PROPERTY_LINK_RETRY));
+		if( r != null && !r.trim().isEmpty() ) {
+			try {
+				retry = Math.max(1, Long.parseLong(r.trim()));
+			} catch (NumberFormatException e) {
+				throw new IOException(server.propertyName(IrcServer.PROPERTY_LINK_RETRY)+" is "+r+": it must be a number of seconds");
+			}
+		}
+		retryMillis = retry*1000;
+		timer = auto ? Executors.newSingleThreadScheduledExecutor(run -> {
+			Thread t = new Thread(run, "irc-links");
+			t.setDaemon(true);
+			return t;
+		}) : null;
+	}
+
+	/** @return the names of the servers that may be dialed */
+	List<String> names() {
+		List<String> ret = new ArrayList<String>();
+		for (Target t : targets.values()) {
+			ret.add(t.name);
+		}
+		return ret;
+	}
+
+	/** @return the setting for this name (any case), or null */
+	Target find(String name) {
+		return name == null ? null : targets.get(name.toLowerCase(Locale.ROOT));
+	}
+
+	/** Dial the servers with autoConnect, once the server has started */
+	void start() {
+		for (Target t : targets.values()) {
+			if( t.autoConnect ) {
+				schedule(t, 0);
+			}
+		}
+	}
+
+	private void schedule(Target t, long delay) {
+		if( closed || timer == null ) {
+			return;
+		}
+		try {
+			timer.schedule(() -> {
+				try {
+					connect(t.name);
+				} catch (IOException e) {
+					server.logInfo("Link to "+t.name+": "+e.getMessage());
+					schedule(t, retryMillis);
+				}
+			}, delay, TimeUnit.MILLISECONDS);
+		} catch (java.util.concurrent.RejectedExecutionException e) {
+			// closed
+		}
+	}
+
+	/** A link this server dialed has ended: try again later if it should */
+	void linkEnded(Target t) {
+		if( t.autoConnect ) {
+			schedule(t, retryMillis);
+		}
+	}
+
+	private synchronized NioClient clientFor(Target t) {
+		String key = t.name.toLowerCase(Locale.ROOT);
+		NioClient c = clients.get(key);
+		if( c == null ) {
+			c = new NioClient("irc-link-"+t.name);
+			c.setDecoderFactory(IrcMessage::newDecoder);
+			c.setSecure(t.secure);
+			clients.put(key, c);
+		}
+		return c;
+	}
+
+	private String password(Target t) throws IOException {
+		if( t.passwordRef == null ) {
+			return "";
+		}
+		char[] secret = Credentials.secret(t.passwordRef, new CredentialRequest(IrcServer.CREDENTIALS_ID, "link."+t.name+".password", null, null));
+		try {
+			return new String(secret);
+		} finally {
+			Arrays.fill(secret, '\0');
+		}
+	}
+
+	/**
+	 * Dial a server and start the link: the connection is made at once (the answer is not waited for) and its session sends
+	 * PASS and SERVER; the link is registered when the server answers with its own.
+	 *
+	 * @return completes when the connection is made, or fails with why not
+	 * @throws IOException if there is no such server, it is linked or being dialed already, or the password can't be read
+	 */
+	CompletableFuture<Void> connect(String name) throws IOException {
+		Target t = find(name);
+		if( t == null ) {
+			throw new IOException("No server named "+name+" is set to be linked");
+		}
+		IrcNode node = server.getNode();
+		if( closed || node == null ) {
+			throw new IOException("The server is not running");
+		}
+		if( node.findServer(t.name) != null ) {
+			throw new IOException(t.name+" is linked already");
+		}
+		synchronized (dialing) {
+			if( !dialing.add(t.name.toLowerCase(Locale.ROOT)) ) {
+				throw new IOException("Already connecting to "+t.name);
+			}
+		}
+		CompletableFuture<Void> ret = new CompletableFuture<Void>();
+		try {
+			String password = password(t);
+			clientFor(t).connect(t.host, t.port, new ClientSession(server, t, password)).whenComplete((c, e) -> {
+				synchronized (dialing) {
+					dialing.remove(t.name.toLowerCase(Locale.ROOT));
+				}
+				if( e != null ) {
+					ret.completeExceptionally(e);
+					linkEnded(t);
+				} else {
+					ret.complete(null);
+				}
+			});
+		} catch (IOException | RuntimeException e) {
+			synchronized (dialing) {
+				dialing.remove(t.name.toLowerCase(Locale.ROOT));
+			}
+			throw e;
+		}
+		return ret;
+	}
+
+	@Override
+	public void close() {
+		closed = true;
+		if( timer != null ) {
+			timer.shutdownNow();
+		}
+		List<NioClient> all;
+		synchronized (this) {
+			all = new ArrayList<NioClient>(clients.values());
+			clients.clear();
+		}
+		for (NioClient c : all) {
+			c.close();
+		}
+	}
+}

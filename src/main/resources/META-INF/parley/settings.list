@@ -9,3 +9,6 @@ prefix parley.irc
 # under it (IrcServer)
 <server>.password
 <server>.numeric005
+<server>.links
+<server>.linkRetry
+<server>.link.**

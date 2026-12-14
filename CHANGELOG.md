@@ -12,6 +12,13 @@
 
 ### Added
 
+- **Stage 3 step (d), dialing other servers** (RFC 2813 5.3, RFC 2812 3.4.4, 3.4.5, 3.4.7, 3.7.3; decision D76 and D89):
+  the servers this one may dial are settings of the IRC server (`<prefix>.links`, then `<prefix>.link.<name>.host`, `port`, `secure`,
+  `password` (a credential reference), `autoConnect`, and `<prefix>.linkRetry`). `CONNECT <name>` (operators) dials one on parley-net's
+  `NioClient`; the session sends PASS and SERVER first, and the link registers when the server answers with its own; with
+  `autoConnect` the server is dialed at start and again after the link ends. `SQUIT <server> <comment>` (operators) breaks the
+  link to a server that is linked here; `LINKS [mask]` lists the servers; `STATS l` lists each link with its traffic.
+  Not built: CONNECT or SQUIT of another server's link, TLS certificate checks beyond NioClient's, compression.
 - **Stage 3 step (c), recovering from a split** (RFC 2811 3.1, 4.2.7, 5.1, 5.2.5; RFC 2813 5.6, 5.7; decisions D85 to
   D87): three settings, all in seconds and off at 0: `nickDelay` keeps the nickname of a user lost to a split or
   killed (local users get 433 until it is over, or until the user comes back); `channelDelay` keeps a `#` channel that

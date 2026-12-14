@@ -84,9 +84,11 @@ final class ServerLink {
 	 * first), and tell the other links of the new server.
 	 *
 	 * @param password what the peer sent in PASS
+	 * @param answer true for a peer that dialed this server (it is answered with PASS and SERVER); false for
+	 *            one this server dialed, which has been sent them already
 	 * @return null, or why the link is refused (the connection is closed with it)
 	 */
-	String register(String name, int hopCount, int token, String info, String password) {
+	String register(String name, int hopCount, int token, String info, String password, boolean answer) {
 		RemoteServer added = node.addServer(name, 1, token, info, session, null);
 		if( added == null ) {
 			// RFC 2813 section 4.1.2: a server that is known already would make a loop; close this connection
@@ -96,8 +98,10 @@ final class ServerLink {
 		inTokens.put(token, added);
 		// A password for the peer is not configured yet (outgoing links, decision D76): the one it
 		// logged in with goes back, which only shows the peer that this server has seen it
-		send(null, "PASS", password, VERSION, FLAGS);
-		send(null, "SERVER", node.getName(), "1", "1", node.getDescription());
+		if( answer ) {
+			send(null, "PASS", password, VERSION, FLAGS);
+			send(null, "SERVER", node.getName(), "1", "1", node.getDescription());
+		}
 		for (RemoteServer s : node.getServers()) {
 			if( s != added ) {
 				introduce(s);

@@ -182,4 +182,63 @@ class OperatorCommands {
 		target.send(kill);
 		target.getSession().closeLink("Killed ("+u.getNickname()+" ("+comment+"))");
 	}
+
+	private void notice(String text) {
+		me().send(IrcMessage.of(node.getPrefix(), "NOTICE", Arrays.asList(me().getNickname(), text)));
+	}
+
+	/**
+	 * RFC 2812 section 3.4.7: {@code CONNECT target server}, for operators. Here the target is the name of a server
+	 * this one is set to dial (decision D76): the host and port are the settings', so an operator gives none, and a
+	 * request for another server to connect is not supported. The operator is told by NOTICE; whether the other
+	 * server accepts the link shows in LINKS.
+	 */
+	void connect(IrcMessage msg) {
+		if( !session.needParams(msg, 1) ) {
+			return;
+		}
+		if( !me().isOperator() ) {
+			numeric(Numeric.ERR_NOPRIVILEGES, "Permission Denied- You're not an IRC operator");
+			return;
+		}
+		String name = msg.getParam(0);
+		if( msg.getParamCount() > 2 ) {
+			numeric(Numeric.ERR_NOSUCHSERVER, msg.getParam(2), "Connecting from another server is not supported");
+			return;
+		}
+		LinkDialer dialer = session.getServer().getDialer();
+		LinkDialer.Target t = dialer == null ? null : dialer.find(name);
+		if( t == null ) {
+			numeric(Numeric.ERR_NOSUCHSERVER, name, "No such server");
+			return;
+		}
+		try {
+			notice("Connecting to "+t.name);
+			dialer.connect(t.name).whenComplete((v, e) -> notice(e == null
+					? "Connection to "+t.name+" opened: waiting for it to answer"
+					: "Connection to "+t.name+" failed: "+(e.getCause() != null ? e.getCause() : e).getMessage()));
+		} catch (java.io.IOException e) {
+			notice("Connection to "+t.name+" failed: "+e.getMessage());
+		}
+	}
+
+	/**
+	 * RFC 2812 section 3.7.3: {@code SQUIT server comment}, for operators: break the link to a server that is
+	 * linked to this one. (Telling another server to break a link of its own is not supported.)
+	 */
+	void squit(IrcMessage msg) {
+		if( !session.needParams(msg, 2) ) {
+			return;
+		}
+		if( !me().isOperator() ) {
+			numeric(Numeric.ERR_NOPRIVILEGES, "Permission Denied- You're not an IRC operator");
+			return;
+		}
+		RemoteServer peer = node.findServer(msg.getParam(0));
+		if( peer == null || !peer.isPeer() ) {
+			numeric(Numeric.ERR_NOSUCHSERVER, msg.getParam(0), "No such server");
+			return;
+		}
+		peer.getLink().closeLink(msg.getParam(1));
+	}
 }
