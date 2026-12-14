@@ -44,6 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import us.bringardner.parley.core.BaseObject;
 import us.bringardner.parley.core.BuildInfo;
+import us.bringardner.parley.core.cache.ExpiringCache;
 import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.io.IoUtils;
 import us.bringardner.parley.irc.protocol.CaseMapping;
@@ -78,6 +79,8 @@ import us.bringardner.parley.irc.protocol.Prefix;
  * <li>{@code whowasSize}: how many departed nicknames WHOWAS remembers (default 100; 0 turns it off)</li>
  * <li>{@code nickDelay}: seconds a nickname is kept for its user after a split or a KILL (default 0, off)</li>
  * <li>{@code channelDelay}: seconds a channel that lost an operator to a split stays unavailable (default 0, off)</li>
+ * <li>{@code reservationLimit}: how many nicknames, and how many channels, the delays above can keep at once (default 10000);
+ *     when one is full the entry used least recently is dropped, which ends that delay early</li>
  * <li>{@code reopDelay}: seconds without an operator before mode r gives one back (default 0, off)</li>
  * <li>{@code adminLocation1}, {@code adminLocation2}, {@code adminEmail}: what ADMIN shows
  *     (none set: 423 ERR_NOADMININFO)</li>
@@ -119,6 +122,9 @@ public class IrcNode extends BaseObject {
 	public static final int DEFAULT_SAFE_LOOK_AHEAD = 3*24*3600;
 	/** Seconds without an operator before mode r gives one back (RFC 2811 4.2.7, 5.2.5); 0 is off */
 	public static final String PROPERTY_REOP_DELAY = "reopDelay";
+	/** How many nicknames, and how many channels, the delays can keep at once; the one used least recently goes when it is full */
+	public static final String PROPERTY_RESERVATION_LIMIT = "reservationLimit";
+	public static final int DEFAULT_RESERVATION_LIMIT = 10_000;
 	public static final String PROPERTY_ADMIN_LOCATION_1 = "adminLocation1";
 	public static final String PROPERTY_ADMIN_LOCATION_2 = "adminLocation2";
 	public static final String PROPERTY_ADMIN_EMAIL = "adminEmail";
@@ -131,7 +137,8 @@ public class IrcNode extends BaseObject {
 			PROPERTY_NAME, PROPERTY_DESCRIPTION, PROPERTY_NETWORK, PROPERTY_MOTD, PROPERTY_NICK_LENGTH,
 			PROPERTY_REGISTRATION_TIMEOUT, PROPERTY_PING_INTERVAL, PROPERTY_PING_TIMEOUT,
 			PROPERTY_FLOOD_PENALTY, PROPERTY_FLOOD_LIMIT, PROPERTY_MAX_SEND_QUEUE, PROPERTY_MAX_CHANNELS,
-			PROPERTY_WHOWAS_SIZE, PROPERTY_ADMIN_LOCATION_1, PROPERTY_ADMIN_LOCATION_2, PROPERTY_ADMIN_EMAIL)));
+			PROPERTY_WHOWAS_SIZE, PROPERTY_NICK_DELAY, PROPERTY_CHANNEL_DELAY, PROPERTY_SAFE_LOOK_AHEAD, PROPERTY_REOP_DELAY,
+			PROPERTY_RESERVATION_LIMIT, PROPERTY_ADMIN_LOCATION_1, PROPERTY_ADMIN_LOCATION_2, PROPERTY_ADMIN_EMAIL)));
 
 	public static final long DEFAULT_REGISTRATION_TIMEOUT = 60_000;
 	public static final long DEFAULT_PING_INTERVAL = 120_000;
@@ -186,6 +193,7 @@ public class IrcNode extends BaseObject {
 	private final long channelDelay;
 	private final long safeLookAhead;
 	private final long reopDelay;
+	private final int reservationLimit;
 
 	/** A nickname that was in use: what WHOWAS answers (RFC 2812 section 3.6.3) */
 	static final class PastUser {
@@ -272,6 +280,9 @@ public class IrcNode extends BaseObject {
 		channelDelay = Math.max(0, getIntProperty(PROPERTY_CHANNEL_DELAY, 0))*1000L;
 		reopDelay = Math.max(0, getIntProperty(PROPERTY_REOP_DELAY, 0))*1000L;
 		safeLookAhead = Math.max(0, getIntProperty(PROPERTY_SAFE_LOOK_AHEAD, DEFAULT_SAFE_LOOK_AHEAD))*1000L;
+		reservationLimit = Math.max(1, getIntProperty(PROPERTY_RESERVATION_LIMIT, DEFAULT_RESERVATION_LIMIT));
+		reserved = new ExpiringCache<String, Boolean>(reservationLimit, this::nanos);
+		delayed = new ExpiringCache<String, Boolean>(reservationLimit, this::nanos);
 		motd = readMotd();
 	}
 
@@ -487,11 +498,27 @@ public class IrcNode extends BaseObject {
 
 	// ------------------------------------------------------------------ delays after a split (RFC 2811 5.1, RFC 2813 5.7)
 
-	private final ConcurrentHashMap<String, Long> reserved = new ConcurrentHashMap<String, Long>();
-	private final ConcurrentHashMap<String, Long> delayed = new ConcurrentHashMap<String, Long>();
+	/** Nicknames kept for a lost user; an entry lives for the nickname delay (a cache, so its size is bounded) */
+	private final ExpiringCache<String, Boolean> reserved;
+	/** Channels, and safe-channel short names (with !! in front), that can't be made yet */
+	private final ExpiringCache<String, Boolean> delayed;
 
 	private long now() {
 		return clock.millis();
+	}
+
+	/** The node's clock in nanoseconds, for the caches; a clock set with setClock is used by them */
+	private long nanos() {
+		return clock.millis()*1_000_000L;
+	}
+
+	private static long nanosOf(long millis) {
+		return millis*1_000_000L;
+	}
+
+	/** @return how many nicknames, and how many channels, the delays can keep at once */
+	public int getReservationLimit() {
+		return reservationLimit;
 	}
 
 	/** @return seconds, as set; 0 is off */
@@ -525,22 +552,13 @@ public class IrcNode extends BaseObject {
 	/** A nickname whose user was lost to a split or killed can't be taken for the nickname delay */
 	void reserveNick(String nick) {
 		if( nickDelay > 0 && nick != null ) {
-			reserved.put(caseMapping.toLowerCase(nick), now()+nickDelay);
+			reserved.put(caseMapping.toLowerCase(nick), Boolean.TRUE, nanosOf(nickDelay), reserved.generation());
 		}
 	}
 
 	/** @return true if the nickname is kept for a user who was lost */
 	boolean isReserved(String nick) {
-		String key = caseMapping.toLowerCase(nick);
-		Long until = reserved.get(key);
-		if( until == null ) {
-			return false;
-		}
-		if( until <= now() ) {
-			reserved.remove(key, until);
-			return false;
-		}
-		return true;
+		return reserved.get(caseMapping.toLowerCase(nick)) != null;
 	}
 
 	/** A user of another server has the nickname: the network is healing, and the reservation is over */
@@ -551,22 +569,13 @@ public class IrcNode extends BaseObject {
 	/** A channel that lost an operator to a split and has no member can't be made here for the channel delay */
 	void delayChannel(String name) {
 		if( channelDelay > 0 ) {
-			delayed.put(caseMapping.toLowerCase(name), now()+channelDelay);
+			delayed.put(caseMapping.toLowerCase(name), Boolean.TRUE, nanosOf(channelDelay), delayed.generation());
 		}
 	}
 
 	/** @return true if local users can't make the channel yet (RFC 2811 section 5.1) */
 	boolean isChannelDelayed(String name) {
-		String key = caseMapping.toLowerCase(name);
-		Long until = delayed.get(key);
-		if( until == null ) {
-			return false;
-		}
-		if( until <= now() ) {
-			delayed.remove(key, until);
-			return false;
-		}
-		return true;
+		return delayed.get(caseMapping.toLowerCase(name)) != null;
 	}
 
 	/**
@@ -575,7 +584,8 @@ public class IrcNode extends BaseObject {
 	 */
 	void delaySafeName(String shortName) {
 		if( channelDelay > 0 ) {
-			delayed.put("!!"+caseMapping.toLowerCase(shortName), now()+Math.max(channelDelay, safeLookAhead));
+			delayed.put("!!"+caseMapping.toLowerCase(shortName), Boolean.TRUE, nanosOf(Math.max(channelDelay, safeLookAhead)),
+					delayed.generation());
 		}
 	}
 

@@ -12,6 +12,12 @@
 
 ### Added
 
+- **Stage 5, the split delays use core's `ExpiringCache`** (decisions D100, D103): the nickname delay and the channel delay (with the
+  safe-channel look-ahead) were two maps that dropped an entry only when it was asked for, so a name nobody asked for again stayed
+  for good. They are now two `ExpiringCache` instances, each at most `reservationLimit` entries (new node setting, default 10000;
+  when full the entry used least recently is dropped, which ends that delay early). The delays and the RFC rules are the same.
+  `nickDelay`, `channelDelay`, `safeChannelLookAhead` and `reopDelay` were missing from the node's known settings, so a settings
+  file that held them logged them as unknown; they are known now.
 - **Stage 5, link compression uses the framework** (decisions D100, D101): `LinkCompression` is gone. A compressed link calls
   `INioConnection.startCompression(Compression.DEFLATE)` (parley-net, with parley-io's `Compression`), which orders the
   compressed writes, inflates the input within the connection's input buffer, and frees the compressor when the link closes.

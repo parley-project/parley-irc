@@ -83,6 +83,9 @@ maxSendQueue=1048576
 maxChannels=10
 # how many departed nicknames WHOWAS remembers (0 turns it off)
 whowasSize=100
+# how many nicknames, and how many channels, the split delays (nickDelay, channelDelay) can keep at once;
+# when it is full the entry used least recently is dropped, which ends that delay early
+reservationLimit=10000
 # what ADMIN shows: two lines about the location and a contact address; none set gives 423
 adminLocation1=Somewhere, USA
 adminLocation2=Machine room 1
