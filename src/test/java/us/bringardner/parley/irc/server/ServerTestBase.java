@@ -184,7 +184,12 @@ abstract class ServerTestBase {
 		final OutputStream out;
 
 		TestClient(int port) throws IOException {
-			socket = new Socket("127.0.0.1", port);
+			this(new Socket("127.0.0.1", port));
+		}
+
+		/** A client on a socket the test made (a TLS socket, for one) */
+		TestClient(Socket socket) throws IOException {
+			this.socket = socket;
 			socket.setSoTimeout(5000);
 			in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
 			out = socket.getOutputStream();
