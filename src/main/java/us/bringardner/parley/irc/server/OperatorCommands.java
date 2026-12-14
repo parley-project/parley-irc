@@ -170,6 +170,7 @@ class OperatorCommands {
 			return;
 		}
 		String comment = msg.getParam(1);
+		node.reserveNick(target.getNickname());
 		IrcMessage kill = IrcMessage.of(u.getPrefix(), "KILL",
 				Arrays.asList(target.getNickname(), node.getName()+"!"+u.getNickname()+" ("+comment+")"));
 		if( target instanceof RemoteUser ) {

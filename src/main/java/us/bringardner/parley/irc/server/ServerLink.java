@@ -350,6 +350,7 @@ final class ServerLink {
 
 	/** KILL a user everywhere: the servers are told, and a user of this server is disconnected */
 	private void kill(IrcUser u, String comment) {
+		node.reserveNick(u.getNickname());
 		node.sendToLinks(IrcMessage.of(Prefix.server(node.getName()), "KILL", Arrays.asList(u.getNickname(), comment)), null);
 		if( u instanceof RemoteUser ) {
 			node.dropRemoteUser((RemoteUser)u, "Killed ("+comment+")");
@@ -417,6 +418,7 @@ final class ServerLink {
 			collision(nick, null);
 			return;
 		}
+		node.releaseReserved(nick);
 		node.addRemoteUser(u);
 		for (ClientSession other : node.getLinks()) {
 			if( other != session ) {
@@ -442,7 +444,7 @@ final class ServerLink {
 			return;
 		}
 		String old = u.getNickname();
-		node.remember(old, u.getUser(), u.getHost(), u.getRealName());
+		node.remember(old, u.getUser(), u.getHost(), u.getRealName(), to);
 		IrcMessage told = IrcMessage.of(u.getPrefix(), "NICK", Collections.singletonList(to));
 		node.renameRemoteUser(u, to);
 		ChannelCommands.nickChangedRemote(u, told);
@@ -465,11 +467,12 @@ final class ServerLink {
 		if( origin(msg) == null && userOrigin(msg) == null || msg.getParamCount() < 1 ) {
 			return;
 		}
-		IrcUser u = node.findUser(msg.getParam(0));
+		IrcUser u = node.findUserOrPast(msg.getParam(0));
 		if( u == null ) {
 			return;
 		}
 		node.sendToLinks(msg, session);
+		node.reserveNick(u.getNickname());
 		if( u instanceof RemoteUser ) {
 			node.dropRemoteUser((RemoteUser)u, "Killed ("+(msg.getParamCount() > 1 ? msg.getParam(1) : "")+")");
 		} else {
@@ -565,6 +568,7 @@ final class ServerLink {
 		if( !IrcSyntax.isChannelName(name) || name.charAt(0) == '&' ) {
 			return;
 		}
+		node.clearChannelDelay(name);
 		while( true ) {
 			IrcChannel ch = node.channelToJoin(name);
 			synchronized (ch) {
@@ -606,6 +610,7 @@ final class ServerLink {
 				// a nickname that isn't known (it is gone) or is one of ours: nothing to join
 				continue;
 			}
+			node.clearChannelDelay(name);
 			while( true ) {
 				IrcChannel ch = node.channelToJoin(name);
 				synchronized (ch) {
@@ -649,7 +654,7 @@ final class ServerLink {
 			return;
 		}
 		synchronized (ch) {
-			IrcUser target = node.findUser(msg.getParam(1));
+			IrcUser target = node.findUserOrPast(msg.getParam(1));
 			if( !ch.isMember(u) || target == null || !ch.isMember(target) ) {
 				return;
 			}
@@ -719,7 +724,7 @@ final class ServerLink {
 				switch (c) {
 					case 'o':
 					case 'v': {
-						IrcUser target = arg == null ? null : node.findUser(arg);
+						IrcUser target = arg == null ? null : node.findUserOrPast(arg);
 						IrcChannel.Member m = target == null ? null : ch.member(target);
 						if( m != null ) {
 							if( c == 'o' ) {

@@ -76,6 +76,9 @@ import us.bringardner.parley.irc.protocol.Prefix;
  *     (default 1048576)</li>
  * <li>{@code maxChannels}: the most channels a user may be on at once (default 10)</li>
  * <li>{@code whowasSize}: how many departed nicknames WHOWAS remembers (default 100; 0 turns it off)</li>
+ * <li>{@code nickDelay}: seconds a nickname is kept for its user after a split or a KILL (default 0, off)</li>
+ * <li>{@code channelDelay}: seconds a channel that lost an operator to a split stays unavailable (default 0, off)</li>
+ * <li>{@code reopDelay}: seconds without an operator before mode r gives one back (default 0, off)</li>
  * <li>{@code adminLocation1}, {@code adminLocation2}, {@code adminEmail}: what ADMIN shows
  *     (none set: 423 ERR_NOADMININFO)</li>
  * </ul>
@@ -104,6 +107,12 @@ public class IrcNode extends BaseObject {
 	public static final String PROPERTY_MAX_SEND_QUEUE = "maxSendQueue";
 	public static final String PROPERTY_MAX_CHANNELS = "maxChannels";
 	public static final String PROPERTY_WHOWAS_SIZE = "whowasSize";
+	/** Seconds a nickname is kept for its user after a split or a KILL (RFC 2813 4.1.6, 5.7); 0 is off */
+	public static final String PROPERTY_NICK_DELAY = "nickDelay";
+	/** Seconds a channel that lost an operator to a split stays unavailable (RFC 2811 3.1, 5.1); 0 is off */
+	public static final String PROPERTY_CHANNEL_DELAY = "channelDelay";
+	/** Seconds without an operator before mode r gives one back (RFC 2811 4.2.7, 5.2.5); 0 is off */
+	public static final String PROPERTY_REOP_DELAY = "reopDelay";
 	public static final String PROPERTY_ADMIN_LOCATION_1 = "adminLocation1";
 	public static final String PROPERTY_ADMIN_LOCATION_2 = "adminLocation2";
 	public static final String PROPERTY_ADMIN_EMAIL = "adminEmail";
@@ -167,6 +176,9 @@ public class IrcNode extends BaseObject {
 	private final int maxSendQueue;
 	private final int maxChannels;
 	private final int whowasSize;
+	private final long nickDelay;
+	private final long channelDelay;
+	private final long reopDelay;
 
 	/** A nickname that was in use: what WHOWAS answers (RFC 2812 section 3.6.3) */
 	static final class PastUser {
@@ -175,8 +187,11 @@ public class IrcNode extends BaseObject {
 		final String host;
 		final String realName;
 		final long left = System.currentTimeMillis();
+		/** the nickname it was changed to, or null if the user left */
+		final String changedTo;
 
-		PastUser(String nick, String user, String host, String realName) {
+		PastUser(String nick, String user, String host, String realName, String changedTo) {
+			this.changedTo = changedTo;
 			this.nick = nick;
 			this.user = user;
 			this.host = host;
@@ -246,6 +261,9 @@ public class IrcNode extends BaseObject {
 		maxSendQueue = getIntProperty(PROPERTY_MAX_SEND_QUEUE, DEFAULT_MAX_SEND_QUEUE);
 		maxChannels = Math.max(1, getIntProperty(PROPERTY_MAX_CHANNELS, DEFAULT_MAX_CHANNELS));
 		whowasSize = Math.max(0, getIntProperty(PROPERTY_WHOWAS_SIZE, DEFAULT_WHOWAS_SIZE));
+		nickDelay = Math.max(0, getIntProperty(PROPERTY_NICK_DELAY, 0))*1000L;
+		channelDelay = Math.max(0, getIntProperty(PROPERTY_CHANNEL_DELAY, 0))*1000L;
+		reopDelay = Math.max(0, getIntProperty(PROPERTY_REOP_DELAY, 0))*1000L;
 		motd = readMotd();
 	}
 
@@ -426,13 +444,180 @@ public class IrcNode extends BaseObject {
 
 	/** Remember a nickname that is no longer in use (it changed, or its user left) */
 	void remember(String nick, String user, String host, String realName) {
+		remember(nick, user, host, realName, null);
+	}
+
+	/** Remember a nickname a user has changed away from; {@code changedTo} is what it became (null if it left) */
+	void remember(String nick, String user, String host, String realName, String changedTo) {
 		if( whowasSize == 0 ) {
 			return;
 		}
 		synchronized (history) {
-			history.addFirst(new PastUser(nick, user, host, realName));
+			history.addFirst(new PastUser(nick, user, host, realName, changedTo));
 			while( history.size() > whowasSize ) {
 				history.removeLast();
+			}
+		}
+	}
+
+	/**
+	 * RFC 2813 section 5.6: the user with this nickname, or if none has it, the user who had it and changed
+	 * it (a message from another server may have crossed the change). Null if the nickname is not known.
+	 */
+	IrcUser findUserOrPast(String nick) {
+		IrcUser u = findUser(nick);
+		for (int hops = 0; u == null && hops < 5 && nick != null; hops++) {
+			List<PastUser> past = history(nick, 1);
+			if( past.isEmpty() || past.get(0).changedTo == null ) {
+				return null;
+			}
+			nick = past.get(0).changedTo;
+			u = findUser(nick);
+		}
+		return u;
+	}
+
+	// ------------------------------------------------------------------ delays after a split (RFC 2811 5.1, RFC 2813 5.7)
+
+	private final ConcurrentHashMap<String, Long> reserved = new ConcurrentHashMap<String, Long>();
+	private final ConcurrentHashMap<String, Long> delayed = new ConcurrentHashMap<String, Long>();
+
+	private long now() {
+		return clock.millis();
+	}
+
+	/** @return seconds, as set; 0 is off */
+	public long getNickDelay() {
+		return nickDelay/1000;
+	}
+
+	/** @return seconds, as set; 0 is off */
+	public long getChannelDelay() {
+		return channelDelay/1000;
+	}
+
+	/** @return seconds, as set; 0 is off */
+	public long getReopDelay() {
+		return reopDelay/1000;
+	}
+
+	/** A nickname whose user was lost to a split or killed can't be taken for the nickname delay */
+	void reserveNick(String nick) {
+		if( nickDelay > 0 && nick != null ) {
+			reserved.put(caseMapping.toLowerCase(nick), now()+nickDelay);
+		}
+	}
+
+	/** @return true if the nickname is kept for a user who was lost */
+	boolean isReserved(String nick) {
+		String key = caseMapping.toLowerCase(nick);
+		Long until = reserved.get(key);
+		if( until == null ) {
+			return false;
+		}
+		if( until <= now() ) {
+			reserved.remove(key, until);
+			return false;
+		}
+		return true;
+	}
+
+	/** A user of another server has the nickname: the network is healing, and the reservation is over */
+	void releaseReserved(String nick) {
+		reserved.remove(caseMapping.toLowerCase(nick));
+	}
+
+	/** A channel that lost an operator to a split and has no member can't be made here for the channel delay */
+	void delayChannel(String name) {
+		if( channelDelay > 0 ) {
+			delayed.put(caseMapping.toLowerCase(name), now()+channelDelay);
+		}
+	}
+
+	/** @return true if local users can't make the channel yet (RFC 2811 section 5.1) */
+	boolean isChannelDelayed(String name) {
+		String key = caseMapping.toLowerCase(name);
+		Long until = delayed.get(key);
+		if( until == null ) {
+			return false;
+		}
+		if( until <= now() ) {
+			delayed.remove(key, until);
+			return false;
+		}
+		return true;
+	}
+
+	/** A user of another server joined the channel: it exists again, and the delay is over (RFC 2811 section 5.1) */
+	void clearChannelDelay(String name) {
+		delayed.remove(caseMapping.toLowerCase(name));
+	}
+
+	// ------------------------------------------------------------------ reop (RFC 2811 4.2.7 and 5.2.5)
+
+	private final java.util.Random random = new java.util.Random();
+
+	/**
+	 * Give an operator back to the channels with mode r that have had none for the reop delay and a random
+	 * wait after it (RFC 2811 section 5.2.5). It is called when a connection is idle: the node has no timer of its own.
+	 * With five members or fewer all of them are opped, else the member with the least nickname (every server
+	 * picks the same one); only a server that has a member of the channel acts, and tells the others.
+	 */
+	void reopCheck() {
+		if( reopDelay <= 0 ) {
+			return;
+		}
+		long now = now();
+		for (IrcChannel ch : getChannels()) {
+			if( !ch.isSafe() ) {
+				continue;
+			}
+			List<IrcUser> opped = null;
+			synchronized (ch) {
+				if( !ch.hasFlag('r') || ch.getMemberCount() == 0 || ch.hasOperator() ) {
+					ch.setNoOpSince(0, 0);
+					continue;
+				}
+				if( ch.getNoOpSince() == 0 ) {
+					// the wait begins now, plus a random time so that the servers don't all act at once
+					ch.setNoOpSince(now, (long)(random.nextDouble()*reopDelay/4));
+					continue;
+				}
+				if( now < ch.getNoOpSince()+reopDelay+ch.getReopJitter() ) {
+					continue;
+				}
+				boolean local = false;
+				for (IrcUser u : ch.getMembers()) {
+					local |= !(u instanceof RemoteUser);
+				}
+				if( !local ) {
+					continue;
+				}
+				List<IrcUser> members = ch.getMembers();
+				if( members.size() > 5 ) {
+					IrcUser least = members.get(0);
+					for (IrcUser u : members) {
+						if( caseMapping.toLowerCase(u.getNickname()).compareTo(caseMapping.toLowerCase(least.getNickname())) < 0 ) {
+							least = u;
+						}
+					}
+					members = java.util.Collections.singletonList(least);
+				}
+				List<String> params = new ArrayList<String>();
+				params.add(ch.getName());
+				StringBuilder modes = new StringBuilder("+");
+				for (IrcUser u : members) {
+					ch.member(u).op = true;
+					modes.append('o');
+				}
+				params.add(modes.toString());
+				for (IrcUser u : members) {
+					params.add(u.getNickname());
+				}
+				ch.setNoOpSince(0, 0);
+				IrcMessage msg = IrcMessage.of(getPrefix(), "MODE", params);
+				ch.send(msg, null);
+				sendToLinks(msg, null);
 			}
 		}
 	}
@@ -528,6 +713,10 @@ public class IrcNode extends BaseObject {
 		String key = caseMapping.toLowerCase(newNick);
 		if( users.get(key) instanceof RemoteUser ) {
 			// a user of another server has it
+			return false;
+		}
+		if( isReserved(newNick) ) {
+			// its user was lost to a split or killed, and may be back (RFC 2813 section 5.7)
 			return false;
 		}
 		ClientSession owner = nicks.putIfAbsent(key, session);
@@ -647,7 +836,20 @@ public class IrcNode extends BaseObject {
 		List<RemoteUser> ret = new ArrayList<RemoteUser>();
 		for (IrcUser u : new ArrayList<IrcUser>(users.values())) {
 			if( u instanceof RemoteUser && gone.contains(((RemoteUser)u).getServer()) ) {
+				// a channel that loses an operator to the split and is left with no member is kept for the delay (RFC 2811 5.1)
+				List<IrcChannel> lostOp = new ArrayList<IrcChannel>();
+				for (IrcChannel ch : u.getChannels()) {
+					if( ch.getName().charAt(0) == '#' && ch.isOperator(u) ) {
+						lostOp.add(ch);
+					}
+				}
 				dropRemoteUser((RemoteUser)u, "Net split");
+				reserveNick(u.getNickname());
+				for (IrcChannel ch : lostOp) {
+					if( ch.isGone() ) {
+						delayChannel(ch.getName());
+					}
+				}
 				ret.add((RemoteUser)u);
 			}
 		}

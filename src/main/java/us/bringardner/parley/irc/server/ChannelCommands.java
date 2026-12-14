@@ -133,6 +133,11 @@ class ChannelCommands {
 			numeric(Numeric.ERR_NOSUCHCHANNEL, name, "No such channel");
 			return;
 		}
+		if( !make && node.isChannelDelayed(name) && node.findChannel(name) == null ) {
+			// it lost an operator to a split: only a user of another server brings it back (RFC 2811 section 5.1)
+			numeric(Numeric.ERR_UNAVAILRESOURCE, name, "Nick/channel is temporarily unavailable");
+			return;
+		}
 		IrcChannel made = null;
 		if( make ) {
 			made = node.createSafeChannel(name.substring(2));
@@ -314,7 +319,18 @@ class ChannelCommands {
 					numeric(Numeric.ERR_UNKNOWNMODE, String.valueOf(c), "is unknown mode char to me for "+ch.getName());
 					continue;
 				}
-				if( c == 'a' && ch.isSafe() ) {
+				if( c == 'r' ) {
+					// RFC 2811 section 4.2.7: only on a safe channel, and only its creator sets or clears it
+					IrcChannel.Member me = ch.member(u);
+					if( !ch.isSafe() ) {
+						numeric(Numeric.ERR_UNKNOWNMODE, "r", "is unknown mode char to me for "+ch.getName());
+						continue;
+					}
+					if( me == null || !me.creator ) {
+						numeric(Numeric.ERR_CHANOPRIVSNEEDED, ch.getName(), "Only the channel creator can set the reop mode");
+						continue;
+					}
+				} else if( c == 'a' && ch.isSafe() ) {
 					// RFC 2811 section 4.2.1: only the channel creator sets it, and it is never cleared
 					IrcChannel.Member me = ch.member(u);
 					if( me == null || !me.creator ) {
@@ -329,7 +345,7 @@ class ChannelCommands {
 					refused = true;
 					continue;
 				}
-				if( "abeiIklmnopstv".indexOf(c) < 0 ) {
+				if( "abeiIklmnoprstv".indexOf(c) < 0 ) {
 					numeric(Numeric.ERR_UNKNOWNMODE, String.valueOf(c), "is unknown mode char to me for "+ch.getName());
 					continue;
 				}

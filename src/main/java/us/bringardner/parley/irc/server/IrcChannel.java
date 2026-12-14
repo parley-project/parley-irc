@@ -52,7 +52,7 @@ import us.bringardner.parley.irc.protocol.Masks;
 public class IrcChannel {
 
 	/** The modes that are flags, with no parameter */
-	public static final String FLAG_MODES = "aimnpqst";
+	public static final String FLAG_MODES = "aimnpqrst";
 	/** The most masks each of a channel's lists (bans, exceptions, invitations) holds */
 	public static final int MAX_BANS = 100;
 	/** The modes that hold a list of masks (RFC 2811 sections 4.3.1 to 4.3.3): ban, exception, invitation */
@@ -249,6 +249,33 @@ public class IrcChannel {
 			}
 		}
 		forward(from, command, params);
+	}
+
+	private long noOpSince;
+	private long reopJitter;
+
+	/** @return true if some member is an operator */
+	synchronized boolean hasOperator() {
+		for (Member m : members.values()) {
+			if( m.op ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	synchronized long getNoOpSince() {
+		return noOpSince;
+	}
+
+	synchronized long getReopJitter() {
+		return reopJitter;
+	}
+
+	/** When the channel was seen with no operator (0: it has one) and the random wait added to the reop delay */
+	synchronized void setNoOpSince(long when, long jitter) {
+		this.noOpSince = when;
+		this.reopJitter = jitter;
 	}
 
 	/** @return true for a channel of this server alone: '&' channels are never told to other servers (RFC 2811 section 2.1) */

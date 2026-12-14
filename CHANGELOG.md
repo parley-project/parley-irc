@@ -12,6 +12,15 @@
 
 ### Added
 
+- **Stage 3 step (c), recovering from a split** (RFC 2811 3.1, 4.2.7, 5.1, 5.2.5; RFC 2813 5.6, 5.7; decisions D85 to
+  D87): three settings, all in seconds and off at 0: `nickDelay` keeps the nickname of a user lost to a split or
+  killed (local users get 433 until it is over, or until the user comes back); `channelDelay` keeps a `#` channel that
+  lost an operator to a split and is left empty, so local users get 437 on JOIN until a user of another server joins
+  or the delay is over; `reopDelay` gives mode `r` (new, `!` channels only, set and cleared by the creator) its
+  effect: a channel that has had no operator for that long, plus a random wait, gets its members opped (five or
+  fewer) or the one with the least nickname. The check runs when a connection is idle, as the node has no timer.
+  A KILL, KICK or MODE from a link that names a nickname that has just changed finds the user through the WHOWAS
+  history. Not built: the safe-channel delay and the look-ahead of channel IDs (RFC 2811 5.2.2 and 5.2.3).
 - **Stage 3 step (b2), channels across links** (RFC 2813 sections 4.2, 4.3 and 5.3.2; decisions D82 to D84): the users
   of other servers are members of the channels. After the users, a new link gets `NJOIN` for every channel but the
   `&` ones (`@@` for the creator, `@` for operators, `+` for voice) and `MODE` for its modes and its ban, exception

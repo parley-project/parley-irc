@@ -194,6 +194,7 @@ public class ClientSession implements INioHandler {
 	/** Quiet for the node's pingInterval: ask a registered client whether it is still there */
 	@Override
 	public void onIdle(INioConnection connection) throws Exception {
+		node.reopCheck();
 		if( (user != null || link != null) && pingDue == 0 && !closing ) {
 			send(IrcMessage.of(node.getPrefix(), "PING", java.util.Collections.singletonList(node.getName())));
 			pingDue = now()+node.getPingTimeout();
@@ -531,7 +532,7 @@ public class ClientSession implements INioHandler {
 		nick = n;
 		if( u != null ) {
 			Prefix from = u.getPrefix();
-			node.remember(u.getNickname(), u.getUser(), u.getHost(), u.getRealName());
+			node.remember(u.getNickname(), u.getUser(), u.getHost(), u.getRealName(), n);
 			u.setNickname(n);
 			ChannelCommands.nickChanged(u, IrcMessage.of(from, "NICK", java.util.Collections.singletonList(n)));
 		} else {
@@ -632,7 +633,7 @@ public class ClientSession implements INioHandler {
 		all.add("CHANTYPES=#&+!");
 		all.add("CHANLIMIT=#&:"+node.getMaxChannels());
 		all.add("PREFIX=(ov)@+");
-		all.add("CHANMODES=beI,k,l,aimnpqst");
+		all.add("CHANMODES=beI,k,l,aimnpqrst");
 		all.add("CHANNELLEN="+IrcSyntax.MAX_CHANNEL_LENGTH);
 		all.add("MODES="+ChannelCommands.MAX_MODE_PARAMS);
 		all.add("NICKLEN="+node.getNickLength());
