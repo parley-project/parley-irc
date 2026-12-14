@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
+import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.irc.protocol.Prefix;
 
 /**
@@ -92,8 +93,27 @@ public class IrcUser {
 		this.realName = realName;
 	}
 
+	/** @return the user's connection, or null for a user of another server ({@link RemoteUser}) */
 	public ClientSession getSession() {
 		return session;
+	}
+
+	/** Queue a message for the user; for a user of another server it goes out the link toward it */
+	public void send(IrcMessage msg) {
+		ClientSession s = session;
+		if( s != null ) {
+			s.send(msg);
+		}
+	}
+
+	/** @return how many servers the user is from this one: 0 for a user of this server */
+	public int getHopCount() {
+		return 0;
+	}
+
+	/** @return the name of the server the user is on; {@code thisServer} for a user of this server */
+	public String getServerName(String thisServer) {
+		return thisServer;
 	}
 
 	public String getNickname() {

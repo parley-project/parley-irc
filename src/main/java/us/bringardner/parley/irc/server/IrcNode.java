@@ -47,6 +47,7 @@ import us.bringardner.parley.core.BuildInfo;
 import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.io.IoUtils;
 import us.bringardner.parley.irc.protocol.CaseMapping;
+import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.irc.protocol.IrcSyntax;
 import us.bringardner.parley.irc.protocol.Prefix;
 
@@ -525,6 +526,10 @@ public class IrcNode extends BaseObject {
 	 */
 	boolean claimNick(ClientSession session, String oldNick, String newNick) {
 		String key = caseMapping.toLowerCase(newNick);
+		if( users.get(key) instanceof RemoteUser ) {
+			// a user of another server has it
+			return false;
+		}
 		ClientSession owner = nicks.putIfAbsent(key, session);
 		if( owner != null && owner != session ) {
 			return false;
@@ -618,6 +623,55 @@ public class IrcNode extends BaseObject {
 			}
 		}
 		return ret;
+	}
+
+	/** Add a user of another server (RFC 2813 section 4.1.3) */
+	void addRemoteUser(RemoteUser user) {
+		users.put(caseMapping.toLowerCase(user.getNickname()), user);
+	}
+
+	/** Take a user off the node (not off its channels) */
+	void removeUser(IrcUser user) {
+		users.remove(caseMapping.toLowerCase(user.getNickname()), user);
+	}
+
+	/** A user of another server has a new nickname */
+	void renameRemoteUser(RemoteUser user, String newNick) {
+		users.remove(caseMapping.toLowerCase(user.getNickname()), user);
+		user.setNickname(newNick);
+		users.put(caseMapping.toLowerCase(newNick), user);
+	}
+
+	/** @return the users of other servers connected to these servers, taken off the node (a link went away) */
+	List<RemoteUser> removeUsersOf(List<RemoteServer> gone) {
+		List<RemoteUser> ret = new ArrayList<RemoteUser>();
+		for (IrcUser u : new ArrayList<IrcUser>(users.values())) {
+			if( u instanceof RemoteUser && gone.contains(((RemoteUser)u).getServer()) ) {
+				users.remove(caseMapping.toLowerCase(u.getNickname()), u);
+				ret.add((RemoteUser)u);
+			}
+		}
+		return ret;
+	}
+
+	/** @return the users connected to this server, services not counted */
+	public int getLocalUserCount() {
+		int ret = 0;
+		for (IrcUser u : users.values()) {
+			if( !(u instanceof RemoteUser) && !u.isService() ) {
+				ret++;
+			}
+		}
+		return ret;
+	}
+
+	/** Send a message to every link but one (null: all) */
+	void sendToLinks(IrcMessage msg, ClientSession except) {
+		for (ClientSession link : getLinks()) {
+			if( link != except ) {
+				link.send(msg);
+			}
+		}
 	}
 
 	void addUser(IrcUser user) {

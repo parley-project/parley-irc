@@ -594,6 +594,8 @@ public class ClientSession implements INioHandler {
 		}
 		user = u;
 		node.addUser(u);
+		// the other servers get to know the user (RFC 2813 section 4.1.3): hop count 1, this server's token is 1
+		node.sendToLinks(ServerLink.nickMessage(u, 1, 1), null);
 		welcome(u);
 	}
 
@@ -717,7 +719,7 @@ public class ClientSession implements INioHandler {
 		if( channels > 0 ) {
 			numeric(Numeric.RPL_LUSERCHANNELS, Integer.toString(channels), "channels formed");
 		}
-		numeric(Numeric.RPL_LUSERME, "I have "+node.getUserCount()+" clients and 0 servers");
+		numeric(Numeric.RPL_LUSERME, "I have "+node.getLocalUserCount()+" clients and "+node.getLinks().size()+" servers");
 	}
 
 	/** RFC 2812 section 3.1.5 (user modes); a channel's are {@link ChannelCommands#mode(IrcMessage)} */
@@ -861,6 +863,10 @@ public class ClientSession implements INioHandler {
 	}
 
 	// ------------------------------------------------------------------ for other sessions
+
+	IrcNode getNode() {
+		return node;
+	}
 
 	/** @return what this connection is as a link to another server, or null if it isn't one */
 	ServerLink getLink() {

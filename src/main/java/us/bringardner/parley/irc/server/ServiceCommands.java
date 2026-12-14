@@ -81,7 +81,7 @@ class ServiceCommands {
 		}
 		IrcUser u = session.getUser();
 		u.touch();
-		to.getSession().send(IrcMessage.of(u.getPrefix(), "SQUERY", Arrays.asList(to.getNickname(), msg.getParam(1))));
+		to.send(IrcMessage.of(u.getPrefix(), "SQUERY", Arrays.asList(to.getNickname(), msg.getParam(1))));
 	}
 
 	/**

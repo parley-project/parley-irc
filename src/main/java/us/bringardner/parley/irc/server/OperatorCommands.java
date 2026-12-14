@@ -33,6 +33,7 @@ import us.bringardner.parley.iam.permission.BasicParleyPermission;
 import us.bringardner.parley.iam.permission.StandardPermissions;
 import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.irc.protocol.Numeric;
+import us.bringardner.parley.irc.protocol.Prefix;
 import us.bringardner.parley.net.nio.INioConnection;
 
 /**
@@ -169,8 +170,15 @@ class OperatorCommands {
 			return;
 		}
 		String comment = msg.getParam(1);
-		target.getSession().send(IrcMessage.of(u.getPrefix(), "KILL",
-				Arrays.asList(target.getNickname(), node.getName()+"!"+u.getNickname()+" ("+comment+")")));
+		IrcMessage kill = IrcMessage.of(u.getPrefix(), "KILL",
+				Arrays.asList(target.getNickname(), node.getName()+"!"+u.getNickname()+" ("+comment+")"));
+		if( target instanceof RemoteUser ) {
+			// every server drops the user; its own server disconnects it (RFC 2813 section 5.6)
+			node.removeUser(target);
+			node.sendToLinks(kill.withPrefix(Prefix.server(u.getNickname())), null);
+			return;
+		}
+		target.send(kill);
 		target.getSession().closeLink("Killed ("+u.getNickname()+" ("+comment+"))");
 	}
 }

@@ -244,7 +244,7 @@ public class IrcChannel {
 		IrcMessage masked = isAnonymous() ? IrcMessage.of(ANONYMOUS, command, params) : real;
 		for (IrcUser u : members.keySet()) {
 			if( u != except ) {
-				u.getSession().send(u == from ? real : masked);
+				u.send(u == from ? real : masked);
 			}
 		}
 	}
@@ -259,9 +259,9 @@ public class IrcChannel {
 			return;
 		}
 		IrcMessage real = IrcMessage.of(from.getPrefix(), command, params);
-		from.getSession().send(real);
+		from.send(real);
 		if( also != null && also != from ) {
-			also.getSession().send(real);
+			also.send(real);
 		}
 	}
 
@@ -269,7 +269,7 @@ public class IrcChannel {
 	synchronized void send(IrcMessage msg, IrcUser except) {
 		for (IrcUser u : members.keySet()) {
 			if( u != except ) {
-				u.getSession().send(msg);
+				u.send(msg);
 			}
 		}
 	}

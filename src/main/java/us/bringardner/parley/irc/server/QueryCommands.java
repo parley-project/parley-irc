@@ -36,6 +36,7 @@ import java.util.Locale;
 
 import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.irc.protocol.IrcSyntax;
+import us.bringardner.parley.irc.protocol.Prefix;
 import us.bringardner.parley.irc.protocol.Masks;
 import us.bringardner.parley.irc.protocol.Numeric;
 
@@ -225,7 +226,7 @@ class QueryCommands {
 			}
 		}
 		numeric(Numeric.RPL_WHOREPLY, shown == null ? "*" : shown.getName(), other.getUser(), other.getHost(),
-				node.getName(), other.getNickname(), flags.toString(), "0 "+other.getRealName());
+				other.getServerName(node.getName()), other.getNickname(), flags.toString(), other.getHopCount()+" "+other.getRealName());
 	}
 
 	// ------------------------------------------------------------------ WHOIS and WHOWAS
@@ -295,7 +296,8 @@ class QueryCommands {
 		if( line.length() > 0 ) {
 			numeric(Numeric.RPL_WHOISCHANNELS, nick, line.toString());
 		}
-		numeric(Numeric.RPL_WHOISSERVER, nick, node.getName(), node.getDescription());
+		RemoteServer on = other instanceof RemoteUser ? ((RemoteUser)other).getServer() : null;
+		numeric(Numeric.RPL_WHOISSERVER, nick, other.getServerName(node.getName()), on == null ? node.getDescription() : on.getInfo());
 		if( other.isOperator() ) {
 			numeric(Numeric.RPL_WHOISOPERATOR, nick, "is an IRC operator");
 		}
@@ -450,9 +452,11 @@ class QueryCommands {
 		}
 		IrcMessage out = IrcMessage.of(u.getPrefix(), "WALLOPS", Collections.singletonList(msg.getParam(0)));
 		for (IrcUser other : node.getUsers()) {
-			if( other.hasMode('w') ) {
-				other.getSession().send(out);
+			if( other.hasMode('w') && !(other instanceof RemoteUser) ) {
+				other.send(out);
 			}
 		}
+		// each other server once; it tells its own users (RFC 2813 section 4)
+		node.sendToLinks(out.withPrefix(Prefix.server(u.getNickname())), null);
 	}
 }

@@ -34,6 +34,7 @@ import java.util.Set;
 
 import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.irc.protocol.IrcSyntax;
+import us.bringardner.parley.irc.protocol.Prefix;
 import us.bringardner.parley.irc.protocol.Masks;
 import us.bringardner.parley.irc.protocol.Numeric;
 
@@ -667,7 +668,7 @@ class ChannelCommands {
 		}
 		// RFC 2812 gives RPL_INVITING as "<channel> <nick>"
 		numeric(Numeric.RPL_INVITING, name, target.getNickname());
-		target.getSession().send(IrcMessage.of(u.getPrefix(), "INVITE", Arrays.asList(target.getNickname(), name)));
+		target.send(IrcMessage.of(u.getPrefix(), "INVITE", Arrays.asList(target.getNickname(), name)));
 	}
 
 	// ------------------------------------------------------------------ KICK
@@ -770,7 +771,7 @@ class ChannelCommands {
 					}
 					continue;
 				}
-				to.getSession().send(IrcMessage.of(u.getPrefix(), cmd, Arrays.asList(to.getNickname(), text)));
+				to.send(IrcMessage.of(u.getPrefix(), cmd, Arrays.asList(to.getNickname(), text)));
 				if( !notice && to.isAway() ) {
 					// RFC 2812 section 4.1: the sender is told the user is away
 					numeric(Numeric.RPL_AWAY, to.getNickname(), to.getAwayMessage());
@@ -822,8 +823,8 @@ class ChannelCommands {
 		}
 		IrcMessage out = IrcMessage.of(u.getPrefix(), cmd, Arrays.asList(target, text));
 		for (IrcUser to : node.getUsers()) {
-			if( to != u && (serverMask || Masks.matches(mask, to.getHost(), node.getCaseMapping())) ) {
-				to.getSession().send(out);
+			if( to != u && !(to instanceof RemoteUser) && (serverMask || Masks.matches(mask, to.getHost(), node.getCaseMapping())) ) {
+				to.send(out);
 			}
 		}
 	}
@@ -846,10 +847,14 @@ class ChannelCommands {
 
 	/** Tell everyone on the user's channels (and the user) of a new nickname */
 	static void nickChanged(IrcUser u, IrcMessage nickMessage) {
-		u.getSession().send(nickMessage);
+		u.send(nickMessage);
 		for (IrcUser other : neighbours(u)) {
-			other.getSession().send(nickMessage);
+			if( !(other instanceof RemoteUser) ) {
+				other.send(nickMessage);
+			}
 		}
+		// the other servers: the old nickname is the prefix (RFC 2813 section 4.1.3)
+		u.getSession().getNode().sendToLinks(nickMessage.withPrefix(Prefix.server(nickMessage.getPrefix().getName())), null);
 	}
 
 	/** Take the user off every channel, telling the others on them once each with QUIT */
@@ -879,7 +884,14 @@ class ChannelCommands {
 		}
 		IrcMessage q = IrcMessage.of(u.getPrefix(), "QUIT", Collections.singletonList(reason));
 		for (IrcUser other : others) {
-			other.getSession().send(q);
+			if( !(other instanceof RemoteUser) ) {
+				other.send(q);
+			}
+		}
+		// the other servers drop the user too, once (this runs again when the connection closes)
+		IrcNode node = u.getSession().getNode();
+		if( node.findUser(u.getNickname()) == u ) {
+			node.sendToLinks(q.withPrefix(Prefix.server(u.getNickname())), null);
 		}
 	}
 }

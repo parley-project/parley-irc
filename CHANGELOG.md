@@ -12,6 +12,14 @@
 
 ### Added
 
+- **Stage 3 step (b1), users of other servers** (RFC 2813 sections 3.3, 4.1.3, 5.3.2 and 6.2.1; decisions D75 and
+  D80): `RemoteUser` is an `IrcUser` on another server. The server form of `NICK` introduces one, `:old NICK new`
+  renames it, and `QUIT`, `KILL`, `MODE` and `WALLOPS` from a link are applied and passed on; `PRIVMSG` and `NOTICE`
+  to a user are delivered here or sent toward the user's server. The burst after the servers lists the users, and
+  the local users are announced and their nickname changes and quits passed to every link. The same nickname on two
+  servers kills both users (no timestamps); a message from a user that belongs to another link is a KILL for it.
+  A split removes the users behind it. `WHOIS`, `WHO` and `LUSERS` show the user's server. Channels come with
+  step (b2); `SERVICE` between servers is not built.
 - **Stage 3 step (a), server links** (RFC 2813 sections 4.1 and 5.3, RFC 2810; decisions D72 to D76): a
   connection that sends PASS (with its version and flags) and then SERVER is a link to another server, on the
   same port as users. The peer logs in as the principal named by the server name, with the PASS password, and
