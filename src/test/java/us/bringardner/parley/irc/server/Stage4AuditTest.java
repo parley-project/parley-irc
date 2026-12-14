@@ -28,6 +28,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
@@ -89,5 +92,90 @@ class Stage4AuditTest extends ServerTestBase {
 		assertTrue(has(ask(a, "TRACE nowhere.example"), "402"));
 		b.close();
 		a.close();
+	}
+
+	private TestClient oper(IrcServer s) throws IOException {
+		TestClient o = register(s, "oper");
+		o.send("OPER "+OPER_NAME+" "+OPER_PASSWORD);
+		o.readCommand("381");
+		return o;
+	}
+
+	@Test
+	void rehashDieAndRestartAreForOperatorsOnly() throws Exception {
+		IrcServer s = start(nodeSettings());
+		CountDownLatch ran = new CountDownLatch(1);
+		s.setRehashHook(n -> ran.countDown());
+		s.setDieHook(n -> ran.countDown());
+		s.setRestartHook(n -> ran.countDown());
+		TestClient a = register(s, "alice");
+		assertTrue(has(ask(a, "REHASH"), "481"));
+		assertTrue(has(ask(a, "DIE"), "481"));
+		assertTrue(has(ask(a, "RESTART"), "481"));
+		assertEquals(1, ran.getCount());
+		a.close();
+	}
+
+	@Test
+	void rehashAnswers382AndCallsTheHook() throws Exception {
+		IrcServer s = start(nodeSettings());
+		AtomicReference<String> who = new AtomicReference<String>();
+		CountDownLatch ran = new CountDownLatch(1);
+		s.setRehashHook(n -> {
+			who.set(n);
+			ran.countDown();
+		});
+		TestClient o = oper(s);
+		assertTrue(has(ask(o, "REHASH"), "382"));
+		assertTrue(ran.await(5, TimeUnit.SECONDS));
+		assertEquals("oper", who.get());
+		o.close();
+	}
+
+	@Test
+	void rehashWithNoHookStillAnswers() throws Exception {
+		IrcServer s = start(nodeSettings());
+		TestClient o = oper(s);
+		assertTrue(has(ask(o, "REHASH"), "382"));
+		o.close();
+	}
+
+	@Test
+	void dieAndRestartCallTheirHooksAndWithNoneAreUnknown() throws Exception {
+		IrcServer s = start(nodeSettings());
+		TestClient o = oper(s);
+		assertTrue(has(ask(o, "DIE"), "421"));
+		assertTrue(has(ask(o, "RESTART"), "421"));
+		AtomicReference<String> which = new AtomicReference<String>("");
+		CountDownLatch ran = new CountDownLatch(2);
+		s.setDieHook(n -> {
+			which.updateAndGet(x -> x+"die:"+n+";");
+			ran.countDown();
+		});
+		s.setRestartHook(n -> {
+			which.updateAndGet(x -> x+"restart:"+n+";");
+			ran.countDown();
+		});
+		ask(o, "DIE");
+		ask(o, "RESTART");
+		assertTrue(ran.await(5, TimeUnit.SECONDS));
+		assertTrue(which.get().contains("die:oper;"));
+		assertTrue(which.get().contains("restart:oper;"));
+		o.close();
+	}
+
+	@Test
+	void aHookThatFailsDoesNotHurtTheServer() throws Exception {
+		IrcServer s = start(nodeSettings());
+		CountDownLatch ran = new CountDownLatch(1);
+		s.setDieHook(n -> {
+			ran.countDown();
+			throw new IllegalStateException("host said no");
+		});
+		TestClient o = oper(s);
+		ask(o, "DIE");
+		assertTrue(ran.await(5, TimeUnit.SECONDS));
+		assertTrue(has(ask(o, "TRACE"), "262"));
+		o.close();
 	}
 }

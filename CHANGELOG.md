@@ -15,7 +15,11 @@
 - **Stage 4, RFC 1459 audit** (decision D97): SUMMON and USERS answer 445 and 446 (disabled, as RFC 2812 sections 4.5 and 4.6 allow;
   411 for SUMMON with no user, 402 for another server). TRACE (RFC 2812 section 3.4.8, RFC 1459 section 4.3.6): the links as 206, the
   local users as 205 and 204 for an operator only, ended by 262; a user or a server of another server gets the next link (200); 402 for
-  an unknown target. REHASH, DIE and RESTART are still unknown commands (open question Q47).
+  an unknown target.
+  REHASH, DIE and RESTART (RFC 2812 sections 4.1 to 4.3; decision D98) are for operators only (481 for anyone else). REHASH answers 382
+  and reads the MOTD again. The server never stops itself: `IrcServer.setRehashHook`, `setDieHook` and `setRestartHook` give the host
+  a callback (run on its own thread, passed the operator's nickname); with no die or restart hook the command is unknown (421). The other
+  users with mode w are told by WALLOPS.
 
 - **Stage 3, link compression and the P option** (RFC 2813 sections 4.1.1, 5.3.1.1 and 5.3.1.2; decision D96): `<prefix>.linkCompression`
   (default false) makes the server ask for Z in PASS, to answer it when the other server asks, and to compress the link when both

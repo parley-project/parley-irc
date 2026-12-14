@@ -145,6 +145,78 @@ class OperatorCommands {
 		}
 	}
 
+	// ------------------------------------------------------------------ REHASH, DIE, RESTART
+
+	/**
+	 * RFC 2812 section 4.1, for operators: read the message of the day again, then tell the host's rehash hook, if there
+	 * is one, so it can read what else it keeps. The reply is 382. A MOTD that can't be read is reported with a NOTICE
+	 * and the old one stays (decision D98).
+	 */
+	void rehash(IrcMessage msg) {
+		if( !operatorOnly() ) {
+			return;
+		}
+		IrcUser u = me();
+		numeric(Numeric.RPL_REHASHING, IrcNode.SETTINGS_FILE, "Rehashing");
+		node.wallopsFromHere(u.getNickname()+" is rehashing the server");
+		try {
+			node.reloadMotd();
+		} catch (java.io.IOException e) {
+			node.logWarn("REHASH by "+u.getNickname()+": the MOTD can't be read: "+e);
+			session.send(IrcMessage.of(node.getPrefix(), "NOTICE", Arrays.asList(u.getNickname(), "The MOTD can't be read; the old one is kept")));
+		}
+		IrcServer.OperatorHook hook = session.getServer().getRehashHook();
+		if( hook != null ) {
+			run("REHASH", hook, u.getNickname());
+		}
+	}
+
+	/** RFC 2812 section 4.2, for operators: the host's die hook decides; with none set it is an unknown command */
+	void die(IrcMessage msg) {
+		hooked(msg, "DIE", session.getServer().getDieHook(), "is shutting down the server");
+	}
+
+	/** RFC 2812 section 4.3, for operators: the host's restart hook decides; with none set it is an unknown command */
+	void restart(IrcMessage msg) {
+		hooked(msg, "RESTART", session.getServer().getRestartHook(), "is restarting the server");
+	}
+
+	private void hooked(IrcMessage msg, String command, IrcServer.OperatorHook hook, String text) {
+		if( !operatorOnly() ) {
+			return;
+		}
+		if( hook == null ) {
+			session.unknown(command);
+			return;
+		}
+		IrcUser u = me();
+		node.wallopsFromHere(u.getNickname()+" "+text);
+		run(command, hook, u.getNickname());
+	}
+
+	// 481 and false for a user who isn't an operator
+	private boolean operatorOnly() {
+		if( !me().isOperator() ) {
+			numeric(Numeric.ERR_NOPRIVILEGES, "Permission Denied- You're not an IRC operator");
+			return false;
+		}
+		return true;
+	}
+
+	// A hook runs on a thread of its own: it may stop this very server, which can't be done from the thread that is serving the connection
+	private void run(String command, IrcServer.OperatorHook hook, String operator) {
+		session.getServer().logInfo(command+" by "+operator);
+		Thread t = new Thread(() -> {
+			try {
+				hook.run(operator);
+			} catch (RuntimeException e) {
+				session.getServer().logWarn(command+" hook failed: "+e);
+			}
+		}, "irc-"+command.toLowerCase(java.util.Locale.ROOT));
+		t.setDaemon(true);
+		t.start();
+	}
+
 	/**
 	 * RFC 2812 section 3.7.1: {@code KILL nickname comment}, for operators. The user is told with a
 	 * KILL message and an ERROR, their link is closed, and the others on their channels see QUIT

@@ -228,6 +228,47 @@ public class IrcServer extends NioServer {
 		this.node = node;
 	}
 
+	/**
+	 * What the host application does when an IRC operator sends REHASH, DIE or RESTART (RFC 2812 sections 4.1 to 4.3;
+	 * decision D98). The server never stops or restarts anything itself: it asks the host, which decides.
+	 */
+	@FunctionalInterface
+	public interface OperatorHook {
+		/** @param operator the nickname of the operator who sent the command */
+		void run(String operator);
+	}
+
+	private volatile OperatorHook rehashHook;
+	private volatile OperatorHook dieHook;
+	private volatile OperatorHook restartHook;
+
+	/** Called after the server has read its message of the day again, so the host can read what else it has; may be null */
+	public void setRehashHook(OperatorHook hook) {
+		rehashHook = hook;
+	}
+
+	/** Called when an operator sends DIE; with none set DIE is an unknown command (421). May be null */
+	public void setDieHook(OperatorHook hook) {
+		dieHook = hook;
+	}
+
+	/** Called when an operator sends RESTART; with none set RESTART is an unknown command (421). May be null */
+	public void setRestartHook(OperatorHook hook) {
+		restartHook = hook;
+	}
+
+	OperatorHook getRehashHook() {
+		return rehashHook;
+	}
+
+	OperatorHook getDieHook() {
+		return dieHook;
+	}
+
+	OperatorHook getRestartHook() {
+		return restartHook;
+	}
+
 	/** @return true if 005 is RPL_ISUPPORT, false if it is RPL_BOUNCE */
 	public boolean isLinkCompression() {
 		return linkCompression;

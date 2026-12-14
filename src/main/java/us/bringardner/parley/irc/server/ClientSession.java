@@ -73,7 +73,7 @@ public class ClientSession implements INioHandler {
 	private static final List<String> KNOWN = java.util.Arrays.asList("MOTD", "LUSERS", "MODE",
 			"JOIN", "PART", "TOPIC", "NAMES", "LIST", "INVITE", "KICK", "PRIVMSG", "NOTICE",
 			"AWAY", "ISON", "USERHOST", "WHO", "WHOIS", "WHOWAS", "VERSION", "TIME", "ADMIN", "INFO", "STATS", "WALLOPS",
-			"OPER", "KILL", "SQUERY", "SERVLIST", "CONNECT", "SQUIT", "LINKS", "TRACE", "SUMMON", "USERS");
+			"OPER", "KILL", "SQUERY", "SERVLIST", "CONNECT", "SQUIT", "LINKS", "TRACE", "SUMMON", "USERS", "REHASH", "DIE", "RESTART");
 	/** What a service may not do: it is not a user, so it joins no channel (RFC 2812 section 3.1.6) */
 	private static final List<String> NOT_FOR_SERVICES = java.util.Arrays.asList("NICK", "JOIN", "PART", "TOPIC", "INVITE", "KICK");
 	private static final DateTimeFormatter CREATED = DateTimeFormatter.ofPattern("EEE MMM d yyyy 'at' HH:mm:ss 'UTC'", Locale.ROOT).withZone(ZoneOffset.UTC);
@@ -406,6 +406,9 @@ public class ClientSession implements INioHandler {
 			case "STATS":  queries.stats(msg); break;
 			case "LINKS":  queries.links(msg); break;
 			case "TRACE":  queries.trace(msg); break;
+			case "REHASH": operators.rehash(msg); break;
+			case "DIE":    operators.die(msg); break;
+			case "RESTART": operators.restart(msg); break;
 			case "SUMMON": queries.summon(msg); break;
 			case "USERS":  queries.users(msg); break;
 			case "CONNECT": operators.connect(msg); break;
@@ -424,7 +427,7 @@ public class ClientSession implements INioHandler {
 		server.logDebug(() -> text);
 	}
 
-	private void unknown(String cmd) {
+	void unknown(String cmd) {
 		numeric(Numeric.ERR_UNKNOWNCOMMAND, cmd, "Unknown command");
 	}
 
