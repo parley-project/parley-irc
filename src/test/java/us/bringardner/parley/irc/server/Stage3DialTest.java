@@ -247,6 +247,66 @@ class Stage3DialTest extends ServerTestBase {
 		assertFalse(a.getNode().getLinks().isEmpty());
 	}
 
+	private static long near(long expected, long actual) {
+		return Math.abs(expected-actual);
+	}
+
+	@Test
+	void eachFailureInARowDoublesTheWaitUpToLinkRetryMax(@TempDir Path dir) throws IOException {
+		System.setProperty(A_PREFIX+".linkRetryMax", "4");
+		setHere.add(A_PREFIX+".linkRetryMax");
+		IrcServer[] ab = pair(dir, HUB_PASSWORD, false);
+		LinkDialer.Target t = ab[0].getDialer().find(B_NAME);
+		long[] expected = { 1000, 2000, 4000, 4000, 4000 };
+		for (long e : expected) {
+			t.health.failed();
+			long wait = ab[0].getDialer().nextDelay(t);
+			assertTrue(near(e, wait) < 500, "wait "+wait+", expected about "+e);
+		}
+	}
+
+	@Test
+	void aLinkThatComesUpEndsTheFailures(@TempDir Path dir) throws IOException, InterruptedException {
+		IrcServer[] ab = pair(dir, HUB_PASSWORD, false);
+		LinkDialer.Target t = ab[0].getDialer().find(B_NAME);
+		t.health.failed();
+		t.health.failed();
+		assertEquals(2, t.health.getConsecutiveFailures());
+		TestClient oper = oper(ab[0]);
+		oper.send("CONNECT "+B_NAME);
+		oper.readCommand("NOTICE");
+		await(() -> ab[0].getNode().findServer(B_NAME) != null);
+		await(() -> t.health.getConsecutiveFailures() == 0);
+		assertEquals(0, ab[0].getDialer().nextDelay(t));
+	}
+
+	@Test
+	void aServerThatRefusesTheLinkCountsAsAFailureEachTime(@TempDir Path dir) throws IOException, InterruptedException {
+		// the connection is made, then the server answers ERROR: that is no link, so the wait grows, and nothing else runs
+		IrcServer[] ab = pair(dir, "not-the-password", true);
+		LinkDialer.Target t = ab[0].getDialer().find(B_NAME);
+		await(() -> t.health.getConsecutiveFailures() >= 3);
+		assertNull(ab[0].getNode().findServer(B_NAME));
+		assertNull(ab[1].getNode().findServer(HUB_NAME));
+	}
+
+	@Test
+	void aLinkRetryMaxThatIsNotANumberStopsTheServer(@TempDir Path dir) throws IOException {
+		String p = A_PREFIX+".";
+		System.setProperty(p+"links", "x.example.net");
+		System.setProperty(p+"link.x.example.net.host", "127.0.0.1");
+		System.setProperty(p+"linkRetryMax", "soon");
+		for (String n : new String[] { "links", "link.x.example.net.host", "linkRetryMax" }) {
+			setHere.add(p+n);
+		}
+		IrcServer a = new IrcServer(A_PREFIX, 0);
+		a.setUserRegistry(registry());
+		a.setNode(new IrcNode(nodeSettings()));
+		servers.add(a);
+		IOException e = org.junit.jupiter.api.Assertions.assertThrows(IOException.class, () -> a.startAndWait(5000));
+		assertTrue(e.getMessage().contains("linkRetryMax"), e.getMessage());
+	}
+
 	@Test
 	void badSettingsStopTheServer(@TempDir Path dir) throws IOException {
 		String p = A_PREFIX+".";

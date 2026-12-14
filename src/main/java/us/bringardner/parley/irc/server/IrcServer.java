@@ -84,6 +84,8 @@ public class IrcServer extends NioServer {
 	public static final String PROPERTY_LINKS = "links";
 	/** Seconds before an automatic dial is tried again (default 30) */
 	public static final String PROPERTY_LINK_RETRY = "linkRetry";
+	/** Seconds, the longest wait before an automatic dial is tried again after failures in a row (default 600) */
+	public static final String PROPERTY_LINK_RETRY_MAX = "linkRetryMax";
 	/** true: links to and from this server are compressed when the other server wants it too (RFC 2813 section 5.3.1.1; default false) */
 	public static final String PROPERTY_LINK_COMPRESSION = "linkCompression";
 	public static final String NUMERIC_005_ISUPPORT = "isupport";

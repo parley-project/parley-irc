@@ -12,6 +12,10 @@
 
 ### Added
 
+- **Stage 5, link retries back off** (decisions D100, D105): an automatic dial that fails, or a link that ends before the server
+  answers (a refused password, say), is tried again after `linkRetry` seconds, then twice that, and so on up to the new setting
+  `<prefix>.linkRetryMax` (default 600 seconds); a link that comes up ends it. Each server it may dial has its own parley-net
+  `UpstreamHealth`. Before, every retry waited `linkRetry`, for ever, so a refused link wrote a log line every 30 seconds.
 - **Stage 5, the split delays use core's `ExpiringCache`** (decisions D100, D103): the nickname delay and the channel delay (with the
   safe-channel look-ahead) were two maps that dropped an entry only when it was asked for, so a name nobody asked for again stayed
   for good. They are now two `ExpiringCache` instances, each at most `reservationLimit` entries (new node setting, default 10000;

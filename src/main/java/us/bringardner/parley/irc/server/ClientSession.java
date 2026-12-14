@@ -313,7 +313,7 @@ public class ClientSession implements INioHandler {
 		if( outgoing != null && !server.isStopping() ) {
 			LinkDialer d = server.getDialer();
 			if( d != null ) {
-				d.linkEnded(outgoing);
+				d.linkEnded(outgoing, l != null);
 			}
 		}
 	}
@@ -518,6 +518,12 @@ public class ClientSession implements INioHandler {
 		if( countedUnregistered ) {
 			countedUnregistered = false;
 			node.connectionRegisteredOrClosed();
+		}
+		if( outgoing != null ) {
+			LinkDialer d = server.getDialer();
+			if( d != null ) {
+				d.linked(outgoing);
+			}
 		}
 	}
 

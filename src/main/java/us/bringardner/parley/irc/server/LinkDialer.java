@@ -43,6 +43,7 @@ import us.bringardner.parley.files.credentials.CredentialRef;
 import us.bringardner.parley.files.credentials.CredentialRequest;
 import us.bringardner.parley.files.credentials.Credentials;
 import us.bringardner.parley.irc.protocol.IrcMessage;
+import us.bringardner.parley.net.client.UpstreamHealth;
 import us.bringardner.parley.net.nio.NioClient;
 
 /**
@@ -57,6 +58,8 @@ import us.bringardner.parley.net.nio.NioClient;
  * such as {@code @keychain:...}; never the password itself</li>
  * <li>{@code <prefix>.link.<name>.autoConnect}: true to dial at start and again after the link ends (default false)</li>
  * <li>{@code <prefix>.linkRetry}: seconds before an automatic dial is tried again (default 30)</li>
+ * <li>{@code <prefix>.linkRetryMax}: the longest wait (default 600 seconds): each failure in a row doubles the wait, from
+ * linkRetry up to this, and a link that comes up ends it (decision D105; parley-net's {@link UpstreamHealth})</li>
  * </ul>
  * The connections are made on parley-net's {@link NioClient} (one for each server, as TLS is a setting of the client) and
  * are served by a {@link ClientSession} that sends PASS and SERVER first. The only thread is the one that
@@ -74,16 +77,22 @@ final class LinkDialer implements Closeable {
 		final boolean secure;
 		final String passwordRef;
 		final boolean autoConnect;
+		/** How many dials in a row failed, and how long to wait for the next (only the hold-off is used) */
+		final UpstreamHealth health;
 
-		Target(String name, String host, int port, boolean secure, String passwordRef, boolean autoConnect) {
+		Target(String name, String host, int port, boolean secure, String passwordRef, boolean autoConnect, UpstreamHealth health) {
 			this.name = name;
 			this.host = host;
 			this.port = port != 0 ? port : secure ? IrcServer.DEFAULT_SECURE_PORT : IrcServer.DEFAULT_PORT;
 			this.secure = secure;
 			this.passwordRef = passwordRef;
 			this.autoConnect = autoConnect;
+			this.health = health;
 		}
 	}
+
+	/** Seconds, the longest wait between automatic dials unless linkRetryMax says otherwise */
+	static final long DEFAULT_RETRY_MAX = 600;
 
 	private final IrcServer server;
 	private final Map<String, Target> targets = new LinkedHashMap<String, Target>();
@@ -100,6 +109,11 @@ final class LinkDialer implements Closeable {
 	 */
 	LinkDialer(IrcServer server) throws IOException {
 		this.server = server;
+		long retry = seconds(IrcServer.PROPERTY_LINK_RETRY, 30);
+		retryMillis = retry*1000;
+		// the first failure waits linkRetry, each failure in a row doubles it, up to linkRetryMax; a link that comes up ends it
+		long retryMax = Math.max(retry, seconds(IrcServer.PROPERTY_LINK_RETRY_MAX, DEFAULT_RETRY_MAX))*1000;
+		UpstreamHealth.SimplePolicy policy = new UpstreamHealth.SimplePolicy().setMaxTries(0).setMinHoldOff(retryMillis).setMaxHoldOff(retryMax);
 		String list = server.getProperty(server.propertyName(IrcServer.PROPERTY_LINKS));
 		boolean auto = false;
 		if( list != null ) {
@@ -132,24 +146,28 @@ final class LinkDialer implements Closeable {
 				boolean autoConnect = Boolean.parseBoolean(server.getProperty(p+"autoConnect", "false").trim());
 				auto |= autoConnect;
 				targets.put(name.toLowerCase(Locale.ROOT), new Target(name, host.trim(), port,
-						Boolean.parseBoolean(server.getProperty(p+"secure", "false").trim()), ref == null || ref.isEmpty() ? null : ref, autoConnect));
+						Boolean.parseBoolean(server.getProperty(p+"secure", "false").trim()), ref == null || ref.isEmpty() ? null : ref, autoConnect,
+						new UpstreamHealth(policy)));
 			}
 		}
-		long retry = 30;
-		String r = server.getProperty(server.propertyName(IrcServer.PROPERTY_LINK_RETRY));
-		if( r != null && !r.trim().isEmpty() ) {
-			try {
-				retry = Math.max(1, Long.parseLong(r.trim()));
-			} catch (NumberFormatException e) {
-				throw new IOException(server.propertyName(IrcServer.PROPERTY_LINK_RETRY)+" is "+r+": it must be a number of seconds");
-			}
-		}
-		retryMillis = retry*1000;
 		timer = auto ? Executors.newSingleThreadScheduledExecutor(run -> {
 			Thread t = new Thread(run, "irc-links");
 			t.setDaemon(true);
 			return t;
 		}) : null;
+	}
+
+	/** A setting that is a number of seconds */
+	private long seconds(String property, long defaultValue) throws IOException {
+		String r = server.getProperty(server.propertyName(property));
+		if( r == null || r.trim().isEmpty() ) {
+			return defaultValue;
+		}
+		try {
+			return Math.max(1, Long.parseLong(r.trim()));
+		} catch (NumberFormatException e) {
+			throw new IOException(server.propertyName(property)+" is "+r+": it must be a number of seconds");
+		}
 	}
 
 	/** @return the names of the servers that may be dialed */
@@ -185,7 +203,7 @@ final class LinkDialer implements Closeable {
 					connect(t.name);
 				} catch (IOException e) {
 					server.logInfo("Link to "+t.name+": "+e.getMessage());
-					schedule(t, retryMillis);
+					failed(t);
 				}
 			}, delay, TimeUnit.MILLISECONDS);
 		} catch (java.util.concurrent.RejectedExecutionException e) {
@@ -193,11 +211,33 @@ final class LinkDialer implements Closeable {
 		}
 	}
 
-	/** A link this server dialed has ended: try again later if it should */
-	void linkEnded(Target t) {
+	/** The server answered with its own SERVER: the link is up, and the failures before it are forgotten */
+	void linked(Target t) {
+		t.health.succeeded(System.currentTimeMillis());
+	}
+
+	/** A dial failed, or a link ended before the server answered: it counts as a failure, and the next dial waits longer */
+	void failed(Target t) {
+		t.health.failed();
 		if( t.autoConnect ) {
+			long wait = nextDelay(t);
+			server.logInfo("Link to "+t.name+": the next try is in "+(wait/1000)+" seconds ("+t.health.getConsecutiveFailures()+" in a row)");
+			schedule(t, wait);
+		}
+	}
+
+	/** A link this server dialed has ended: try again later if it should */
+	void linkEnded(Target t, boolean wasUp) {
+		if( !wasUp ) {
+			failed(t);
+		} else if( t.autoConnect ) {
 			schedule(t, retryMillis);
 		}
+	}
+
+	/** @return milliseconds to wait before the next automatic dial: what is left of the hold-off the failures so far have earned */
+	long nextDelay(Target t) {
+		return Math.max(0, t.health.getInactiveUntil()-System.currentTimeMillis());
 	}
 
 	private synchronized NioClient clientFor(Target t) {
@@ -257,7 +297,7 @@ final class LinkDialer implements Closeable {
 				}
 				if( e != null ) {
 					ret.completeExceptionally(e);
-					linkEnded(t);
+					failed(t);
 				} else {
 					ret.complete(null);
 				}
