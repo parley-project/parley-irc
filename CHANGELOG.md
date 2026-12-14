@@ -12,6 +12,15 @@
 
 ### Added
 
+- **Stage 3 step (a), server links** (RFC 2813 sections 4.1 and 5.3, RFC 2810; decisions D72 to D76): a
+  connection that sends PASS (with its version and flags) and then SERVER is a link to another server, on the
+  same port as users. The peer logs in as the principal named by the server name, with the PASS password, and
+  needs the `irc.link` permission in the user registry (a wrong password counts as a failed login). This
+  server answers with its own PASS and SERVER, then the servers it knows. The node keeps a table of the servers
+  of the network (`RemoteServer`, `IrcNode.findServer`/`getServers`): `SERVER` from a link adds a server behind
+  it and tells the other links, `SQUIT` takes one and what is behind it away, a server that is known already
+  closes the connection it came on, and a closed link is announced to the other links with a SQUIT for each
+  server behind it. Users and channels of other servers come with step (b). `LUSERS` counts the servers.
 - **Stage 2 step (d), the modes `a` and `q`** (RFC 2811 sections 4.2.1 and 4.2.5; decisions D69 to D71): on an
   anonymous channel (`&` and `!` only; `&` operators toggle it, only a `!` channel's creator sets it and it stays)
   everything members send, JOIN, PART, KICK, TOPIC and MODE included, comes from `anonymous!anonymous@anonymous.`

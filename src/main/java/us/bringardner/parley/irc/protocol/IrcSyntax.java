@@ -150,6 +150,23 @@ public final class IrcSyntax {
 	}
 
 	/**
+	 * A server name (RFC 2812 section 2.3.1, a host name): 1 to 63 letters, digits, '-', '_' and
+	 * '.', not starting or ending with a '.'.
+	 */
+	public static boolean isServerName(String name) {
+		if( name == null || name.isEmpty() || name.length() > 63 || name.startsWith(".") || name.endsWith(".") ) {
+			return false;
+		}
+		for (int i = 0; i < name.length(); i++) {
+			char c = name.charAt(i);
+			if( !(c < 128 && (isLetter(c) || isDigit(c))) && c != '-' && c != '_' && c != '.' ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * {@code user = 1*( %x01-09 / %x0B-0C / %x0E-1F / %x21-3F / %x41-FF )}: any characters except
 	 * NUL, CR, LF, space and '@'.
 	 */

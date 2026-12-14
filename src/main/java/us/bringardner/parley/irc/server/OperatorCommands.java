@@ -66,11 +66,11 @@ class OperatorCommands {
 
 	/** How {@link #adminLogin} ended */
 	enum Login {
-		/** Logged in, and the principal holds the {@code admin} permission */
-		ADMIN,
+		/** Logged in, and the principal holds the permission asked for */
+		ALLOWED,
 		/** The registry refused the name or password (the framework counted a failure) */
 		WRONG,
-		/** Anything else: no admin permission, or a registry that couldn't answer */
+		/** Anything else: no such permission, or a registry that couldn't answer */
 		DENIED
 	}
 
@@ -80,6 +80,15 @@ class OperatorCommands {
 	 * out again. Shared by OPER and SERVICE.
 	 */
 	Login adminLogin(String name, String password, String command) {
+		return login(name, password, StandardPermissions.ADMIN, command);
+	}
+
+	/**
+	 * Log in against the user registry and check for a permission on the server as a whole, then
+	 * log out again (decisions D48 and D73: OPER and SERVICE need {@code admin}, a server link
+	 * needs {@link IrcNode#PERMISSION_LINK}).
+	 */
+	Login login(String name, String password, String permission, String command) {
 		INioConnection c = session.getConnection();
 		PasswordCredential credential = new PasswordCredential(name, password.toCharArray(), c.getRequester());
 		Login ret = Login.DENIED;
@@ -91,9 +100,9 @@ class OperatorCommands {
 				credential.clear();
 			}
 			if( result.getStatus() == AuthenticationResult.Status.AUTHENTICATED ) {
-				AuthorizationResult allowed = c.checkPermission(new BasicParleyPermission(StandardPermissions.ADMIN, null), null);
+				AuthorizationResult allowed = c.checkPermission(new BasicParleyPermission(permission, null), null);
 				if( allowed != null && allowed.isAllowed() ) {
-					ret = Login.ADMIN;
+					ret = Login.ALLOWED;
 				}
 			} else if( result.getStatus() == AuthenticationResult.Status.REFUSED ) {
 				ret = Login.WRONG;
@@ -119,7 +128,7 @@ class OperatorCommands {
 		IrcUser u = me();
 		INioConnection c = session.getConnection();
 		Login login = adminLogin(msg.getParam(0), msg.getParam(1), "OPER");
-		if( login == Login.ADMIN ) {
+		if( login == Login.ALLOWED ) {
 			boolean changed = u.setMode('o');
 			numeric(Numeric.RPL_YOUREOPER, "You are now an IRC operator");
 			if( changed ) {

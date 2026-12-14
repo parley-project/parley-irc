@@ -65,6 +65,14 @@ abstract class ServerTestBase {
 	protected static final String PLAIN_NAME = "plain";
 	protected static final String PLAIN_PASSWORD = "plainpw";
 
+	/** Servers in {@link #registry()}: the first has the link permission, the second a password but not the permission */
+	protected static final String HUB_NAME = "hub.example.net";
+	protected static final String HUB_PASSWORD = "linkpw";
+	protected static final String SPOKE_NAME = "spoke.example.net";
+	protected static final String SPOKE_PASSWORD = "spokepw";
+	protected static final String NOLINK_NAME = "nolink.example.net";
+	protected static final String NOLINK_PASSWORD = "nolinkpw";
+
 	/** A user registry for OPER: one operator (admin permission), one user without it */
 	protected static BasicUserRegistry registry() {
 		return new TestRegistry();
@@ -81,6 +89,15 @@ abstract class ServerTestBase {
 			ParleyPrincipal plain = BasicParleyPrincipal.user(EntityId.random(), PLAIN_NAME);
 			addPrincipal(plain);
 			setPassword(plain.getId(), PLAIN_PASSWORD.toCharArray());
+			for (String[] server : new String[][] { { HUB_NAME, HUB_PASSWORD }, { SPOKE_NAME, SPOKE_PASSWORD } }) {
+				ParleyPrincipal link = BasicParleyPrincipal.user(EntityId.random(), server[0]);
+				addPrincipal(link);
+				setPassword(link.getId(), server[1].toCharArray());
+				grant(link.getId(), new BasicParleyPermission(IrcNode.PERMISSION_LINK, null));
+			}
+			ParleyPrincipal nolink = BasicParleyPrincipal.user(EntityId.random(), NOLINK_NAME);
+			addPrincipal(nolink);
+			setPassword(nolink.getId(), NOLINK_PASSWORD.toCharArray());
 		}
 	}
 

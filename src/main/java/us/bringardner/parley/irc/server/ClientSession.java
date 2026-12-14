@@ -68,7 +68,7 @@ import us.bringardner.parley.net.nio.INioHandler;
 public class ClientSession implements INioHandler {
 
 	/** Commands a client may send before it registers (RFC 2812 section 3.1) */
-	private static final List<String> BEFORE_REGISTRATION = java.util.Arrays.asList("PASS", "NICK", "USER", "SERVICE", "QUIT", "PING", "PONG");
+	private static final List<String> BEFORE_REGISTRATION = java.util.Arrays.asList("PASS", "SERVER", "NICK", "USER", "SERVICE", "QUIT", "PING", "PONG");
 	/** The commands of later steps: before registering they get 451, after it 421 until they are built */
 	private static final List<String> KNOWN = java.util.Arrays.asList("MOTD", "LUSERS", "MODE",
 			"JOIN", "PART", "TOPIC", "NAMES", "LIST", "INVITE", "KICK", "PRIVMSG", "NOTICE",
@@ -93,8 +93,13 @@ public class ClientSession implements INioHandler {
 	// Set once the user has gone into the node's WHOWAS history
 	private boolean remembered;
 
+	// Set once the connection has registered as a link to another server (decision D72)
+	private volatile ServerLink link;
+
 	// Registration
 	private String password;
+	private String passVersion;
+	private String passFlags;
 	private String userName;
 	private String realName;
 	private int userModeBits;
@@ -165,6 +170,11 @@ public class ClientSession implements INioHandler {
 			updateDeadline();
 		}
 		long now = now();
+		if( link != null ) {
+			// a server isn't held back by flood control (that is for users)
+			handle(msg);
+			return;
+		}
 		if( floodTimer < now ) {
 			floodTimer = now;
 		}
@@ -184,7 +194,7 @@ public class ClientSession implements INioHandler {
 	/** Quiet for the node's pingInterval: ask a registered client whether it is still there */
 	@Override
 	public void onIdle(INioConnection connection) throws Exception {
-		if( user != null && pingDue == 0 && !closing ) {
+		if( (user != null || link != null) && pingDue == 0 && !closing ) {
 			send(IrcMessage.of(node.getPrefix(), "PING", java.util.Collections.singletonList(node.getName())));
 			pingDue = now()+node.getPingTimeout();
 			updateDeadline();
@@ -257,6 +267,10 @@ public class ClientSession implements INioHandler {
 			ChannelCommands.quit(u, quitReason == null ? "Connection closed" : quitReason);
 			remember(u);
 		}
+		ServerLink l = link;
+		if( l != null ) {
+			l.cut(quitReason == null ? "Connection closed" : quitReason);
+		}
 		n.releaseNick(this, nick);
 	}
 
@@ -286,6 +300,11 @@ public class ClientSession implements INioHandler {
 			// Clients don't send numerics; ignored
 			return;
 		}
+		ServerLink l = link;
+		if( l != null ) {
+			l.handle(msg);
+			return;
+		}
 		String cmd = msg.getCommand().toUpperCase(Locale.ROOT);
 		if( user == null && !BEFORE_REGISTRATION.contains(cmd) ) {
 			if( KNOWN.contains(cmd) ) {
@@ -302,6 +321,7 @@ public class ClientSession implements INioHandler {
 		}
 		switch (cmd) {
 			case "PASS":   pass(msg); break;
+			case "SERVER": server(msg); break;
 			case "NICK":   nick(msg); break;
 			case "USER":   user(msg); break;
 			case "QUIT":   quit(msg); break;
@@ -364,6 +384,64 @@ public class ClientSession implements INioHandler {
 		}
 		if( needParams(msg, 1) ) {
 			password = msg.getParam(0);
+			// a server's PASS has the version and the flags too (RFC 2813 section 4.1.1)
+			passVersion = msg.getParamCount() > 1 ? msg.getParam(1) : null;
+			passFlags = msg.getParamCount() > 2 ? msg.getParam(2) : null;
+		}
+	}
+
+	/**
+	 * RFC 2813 sections 4.1.2 and 5.3: {@code SERVER name hopcount token info} after a PASS with
+	 * its version and flags registers the connection as a link to another server (decision D72).
+	 * The peer logs in as the principal named by the server name, with the PASS password, and
+	 * needs the {@link IrcNode#PERMISSION_LINK} permission (D73).
+	 */
+	private void server(IrcMessage msg) throws IOException {
+		if( user != null || userName != null || nick != null || link != null ) {
+			numeric(Numeric.ERR_ALREADYREGISTRED, "Unauthorized command (already registered)");
+			return;
+		}
+		if( password == null || passVersion == null || passVersion.length() < 4 || !passVersion.substring(0, 4).chars().allMatch(Character::isDigit) ) {
+			closeLink("PASS with a password, a version and flags must come before SERVER");
+			return;
+		}
+		if( msg.getParamCount() < 4 ) {
+			closeLink("SERVER needs a name, a hop count, a token and an info");
+			return;
+		}
+		String name = msg.getParam(0);
+		int hops;
+		int token;
+		try {
+			hops = Integer.parseInt(msg.getParam(1));
+			token = Integer.parseInt(msg.getParam(2));
+		} catch (NumberFormatException e) {
+			hops = -1;
+			token = -1;
+		}
+		if( !IrcSyntax.isServerName(name) || hops < 0 || token < 0 ) {
+			closeLink("Bad SERVER message");
+			return;
+		}
+		String given = password;
+		password = null;
+		OperatorCommands.Login login = operators.login(name, given, IrcNode.PERMISSION_LINK, "SERVER");
+		if( login != OperatorCommands.Login.ALLOWED ) {
+			closeLink(login == OperatorCommands.Login.WRONG ? "Access denied (password mismatch)" : "Access denied (no permission to link)");
+			return;
+		}
+		ServerLink l = new ServerLink(this, node);
+		String refused = l.register(name, hops, token, msg.getParam(3), given);
+		if( refused != null ) {
+			closeLink(refused);
+			return;
+		}
+		link = l;
+		registrationDue = 0;
+		updateDeadline();
+		if( countedUnregistered ) {
+			countedUnregistered = false;
+			node.connectionRegisteredOrClosed();
 		}
 	}
 
@@ -388,7 +466,7 @@ public class ClientSession implements INioHandler {
 		}
 		OperatorCommands.Login login = password == null ? OperatorCommands.Login.DENIED : operators.adminLogin(n, password, "SERVICE");
 		password = null;
-		if( login != OperatorCommands.Login.ADMIN ) {
+		if( login != OperatorCommands.Login.ALLOWED ) {
 			if( login == OperatorCommands.Login.WRONG ) {
 				numeric(Numeric.ERR_PASSWDMISMATCH, "Password incorrect");
 			} else {
@@ -626,7 +704,7 @@ public class ClientSession implements INioHandler {
 
 	/** RPL_LUSERCLIENT and RPL_LUSERME always; the others only when their count isn't 0 */
 	private void sendLusers() {
-		numeric(Numeric.RPL_LUSERCLIENT, "There are "+node.getUserCount()+" users and "+node.getServiceCount()+" services on 1 servers");
+		numeric(Numeric.RPL_LUSERCLIENT, "There are "+node.getUserCount()+" users and "+node.getServiceCount()+" services on "+(1+node.getServers().size())+" servers");
 		int ops = node.getOperatorCount();
 		if( ops > 0 ) {
 			numeric(Numeric.RPL_LUSEROP, Integer.toString(ops), "operator(s) online");
@@ -761,9 +839,17 @@ public class ClientSession implements INioHandler {
 		if( closing ) {
 			return;
 		}
+		ServerLink l = link;
+		if( l != null ) {
+			// RFC 2813 section 4.1.6: the peer is told which server is cut off, before the ERROR
+			l.closing(reason);
+		}
 		send(IrcMessage.of(null, "ERROR", java.util.Collections.singletonList("Closing Link: "+host+" ("+reason+")")));
 		closing = true;
 		quitReason = reason;
+		if( l != null ) {
+			l.cut(reason);
+		}
 		IrcUser u = user;
 		if( u != null ) {
 			ChannelCommands.quit(u, reason);
@@ -775,6 +861,11 @@ public class ClientSession implements INioHandler {
 	}
 
 	// ------------------------------------------------------------------ for other sessions
+
+	/** @return what this connection is as a link to another server, or null if it isn't one */
+	ServerLink getLink() {
+		return link;
+	}
 
 	/** @return the nickname, or null before NICK */
 	public String getNickname() {

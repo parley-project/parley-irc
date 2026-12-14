@@ -553,6 +553,73 @@ public class IrcNode extends BaseObject {
 		}
 	}
 
+	// ------------------------------------------------------------------ the other servers (decision D74)
+
+	/** The permission a server's principal needs in the user registry to link to this one (decision D73) */
+	public static final String PERMISSION_LINK = "irc.link";
+
+	private final java.util.Map<String, RemoteServer> servers = new java.util.LinkedHashMap<String, RemoteServer>();
+
+	/**
+	 * Add a server of the network to the table (RFC 2813 section 4.1.2).
+	 *
+	 * @return it, or null if this server or one with that name is known already: adding it would make a loop in
+	 *         the tree
+	 */
+	synchronized RemoteServer addServer(String serverName, int hopCount, int token, String info, ClientSession link, RemoteServer parent) {
+		String key = caseMapping.toLowerCase(serverName);
+		if( key.equals(caseMapping.toLowerCase(name)) || servers.containsKey(key) ) {
+			return null;
+		}
+		RemoteServer ret = new RemoteServer(serverName, hopCount, token, info, link, parent);
+		servers.put(key, ret);
+		return ret;
+	}
+
+	/** @return the server with this name (any case), or null; this server is not in the table */
+	public synchronized RemoteServer findServer(String serverName) {
+		return serverName == null ? null : servers.get(caseMapping.toLowerCase(serverName));
+	}
+
+	/** @return the servers of the network but this one, in the order they became known */
+	public synchronized List<RemoteServer> getServers() {
+		return new ArrayList<RemoteServer>(servers.values());
+	}
+
+	/** @return the links to other servers: the peers, in the order they linked */
+	public synchronized List<ClientSession> getLinks() {
+		List<ClientSession> ret = new ArrayList<ClientSession>();
+		for (RemoteServer s : servers.values()) {
+			if( s.isPeer() ) {
+				ret.add(s.getLink());
+			}
+		}
+		return ret;
+	}
+
+	/**
+	 * Take a server and every server behind it off the table.
+	 *
+	 * @return them, the server first, each before the servers it introduced
+	 */
+	synchronized List<RemoteServer> removeServer(RemoteServer server) {
+		List<RemoteServer> ret = new ArrayList<RemoteServer>();
+		if( servers.remove(caseMapping.toLowerCase(server.getName()), server) ) {
+			ret.add(server);
+			// the table is in the order the servers became known, so a server comes after its parent
+			for (RemoteServer s : new ArrayList<RemoteServer>(servers.values())) {
+				for (RemoteServer p = s.getParent(); p != null; p = p.getParent()) {
+					if( p == server ) {
+						servers.remove(caseMapping.toLowerCase(s.getName()), s);
+						ret.add(s);
+						break;
+					}
+				}
+			}
+		}
+		return ret;
+	}
+
 	void addUser(IrcUser user) {
 		users.put(caseMapping.toLowerCase(user.getNickname()), user);
 	}
