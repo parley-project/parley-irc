@@ -164,7 +164,7 @@ public class ClientSession implements INioHandler {
 				pass.add(options);
 			}
 			send(IrcMessage.of(null, "PASS", pass));
-			send(IrcMessage.of(null, "SERVER", java.util.Arrays.asList(node.getName(), "1", "1", node.getDescription())));
+			send(IrcMessage.of(null, "SERVER", java.util.Arrays.asList(node.getName(), "1", node.getDescription())));
 		}
 	}
 
@@ -404,7 +404,7 @@ public class ClientSession implements INioHandler {
 	}
 
 	/**
-	 * RFC 2813 sections 4.1.2 and 5.3: {@code SERVER name hopcount token info} after a PASS with
+	 * RFC 2813 sections 4.1.2 and 5.3: {@code SERVER name hopcount token info} (or RFC 1459's without the token, or ngIRCd's with only name and info) after a PASS with
 	 * its version and flags registers the connection as a link to another server (decision D72).
 	 * The peer logs in as the principal named by the server name, with the PASS password, and
 	 * needs the {@link IrcNode#PERMISSION_LINK} permission (D73).
@@ -418,16 +418,20 @@ public class ClientSession implements INioHandler {
 			closeLink("PASS with a password, a version and flags must come before SERVER");
 			return;
 		}
-		if( msg.getParamCount() < 4 ) {
-			closeLink("SERVER needs a name, a hop count, a token and an info");
+		// RFC 2813's name hop token info, RFC 1459's name hop info, or ngIRCd's name info (D116); a missing hop count is 1 and a
+		// missing token is 1
+		int count = msg.getParamCount();
+		if( count < 2 ) {
+			closeLink("SERVER needs a name and an info");
 			return;
 		}
 		String name = msg.getParam(0);
+		String info = msg.getParam(count-1);
 		int hops;
 		int token;
 		try {
-			hops = Integer.parseInt(msg.getParam(1));
-			token = Integer.parseInt(msg.getParam(2));
+			hops = count >= 3 ? Integer.parseInt(msg.getParam(1)) : 1;
+			token = count >= 4 ? Integer.parseInt(msg.getParam(2)) : 1;
 		} catch (NumberFormatException e) {
 			hops = -1;
 			token = -1;
@@ -460,7 +464,7 @@ public class ClientSession implements INioHandler {
 		}
 		ServerLink l = new ServerLink(this, node);
 		boolean compress = server.isLinkCompression() && peerOptions.contains(ServerLink.OPTION_Z);
-		String refused = l.register(name, hops, token, msg.getParam(3), given, outgoing == null, compress);
+		String refused = l.register(name, hops, token, info, given, outgoing == null, compress);
 		if( refused != null ) {
 			closeLink(refused);
 			return;
@@ -639,7 +643,7 @@ public class ClientSession implements INioHandler {
 		user = u;
 		node.addUser(u);
 		// the other servers get to know the user (RFC 2813 section 4.1.3): hop count 1, this server's token is 1
-		node.sendToLinks(ServerLink.nickMessage(u, 1, 1), null);
+		node.sendToLinks(ServerLink.nickMessage(u, 1, 1, node.getName()), null);
 		welcome(u);
 	}
 

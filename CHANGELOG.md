@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **Links to ngIRCd** (decision D116, found by `NgircdInteropTest` against ngircd 26.1): a registering `SERVER` is accepted as
+  `name hop token info` (RFC 2813), `name hop info` (RFC 1459) or `name info` (ngIRCd's own); this server now sends
+  `SERVER name hop info`, because ngIRCd answers RFC 2813's form with 461. A server's `NICK` that introduces a user has
+  the user's server as its prefix, which ngIRCd requires (`ERROR :Prefix missing` otherwise). Link compression, with the
+  Z option, is confirmed against ngIRCd in both directions. `NgircdInteropTest` links to a real ngircd and is skipped when
+  it is not installed.
 - Flood control (RFC 2812 section 5.8) is parley-net's input throttle (`setInputThrottle`) instead of the session's own
   timer and queue (decision D112). The `floodPenalty` and `floodLimit` settings and their behaviour are as they were; a
   connection a server link comes over is let go when it registers. Needs parley-net's `input-throttle` branch.

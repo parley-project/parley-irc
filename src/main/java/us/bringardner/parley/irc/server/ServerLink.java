@@ -126,7 +126,8 @@ final class ServerLink {
 			} else {
 				send(null, "PASS", password, VERSION, FLAGS, options);
 			}
-			send(null, "SERVER", node.getName(), "1", "1", node.getDescription());
+			// RFC 1459's form, name hop info: every server accepts it, and ngIRCd refuses RFC 2813's with a token to register (D116)
+			send(null, "SERVER", node.getName(), "1", node.getDescription());
 		}
 		if( compress ) {
 			session.startCompression();
@@ -139,7 +140,7 @@ final class ServerLink {
 		// then the users (RFC 2813 section 5.3.2)
 		// (the services after the users: NICK and SERVICE are both clients, section 5.3.2)
 		for (IrcUser u : node.getUsers()) {
-			session.send(nickMessage(u, u.getHopCount()+1, u instanceof RemoteUser ? tokenFor(((RemoteUser)u).getServer()) : 1));
+			session.send(nickMessage(u, u.getHopCount()+1, u instanceof RemoteUser ? tokenFor(((RemoteUser)u).getServer()) : 1, node.getName()));
 		}
 		for (IrcUser s : node.getServices()) {
 			if( distributionAllows(s, peer.getName()) ) {
@@ -204,8 +205,9 @@ final class ServerLink {
 		return Masks.matches(service.getService().getDistribution(), serverName, node.getCaseMapping());
 	}
 
-	static IrcMessage nickMessage(IrcUser u, int hopCount, int token) {
-		return IrcMessage.of(null, "NICK", Arrays.asList(u.getNickname(), Integer.toString(hopCount), u.getUser(), u.getHost(),
+	/** The NICK of RFC 2813 section 4.1.3, with the name of the user's server as prefix (ngIRCd refuses it without one, D116) */
+	static IrcMessage nickMessage(IrcUser u, int hopCount, int token, String thisServer) {
+		return IrcMessage.of(Prefix.server(u.getServerName(thisServer)), "NICK", Arrays.asList(u.getNickname(), Integer.toString(hopCount), u.getUser(), u.getHost(),
 				Integer.toString(token), u.getModes(), u.getRealName()));
 	}
 
@@ -532,7 +534,7 @@ final class ServerLink {
 		node.addRemoteUser(u);
 		for (ClientSession other : node.getLinks()) {
 			if( other != session ) {
-				other.send(nickMessage(u, hops+1, other.getLink().tokenFor(on)));
+				other.send(nickMessage(u, hops+1, other.getLink().tokenFor(on), node.getName()));
 			}
 		}
 	}

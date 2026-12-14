@@ -66,7 +66,8 @@ class Stage3LinkTest extends ServerTestBase {
 		assertEquals("0210", pass.getParam(1));
 		assertEquals("parley-irc|", pass.getParam(2));
 		IrcMessage server = got.get(got.size()-1);
-		assertEquals(List.of("irc.example.net", "1", "1"), server.getParams().subList(0, 3));
+		assertEquals(List.of("irc.example.net", "1"), server.getParams().subList(0, 2));
+		assertEquals(3, server.getParamCount(), "RFC 1459 form: name, hop count, info (D116)");
 		RemoteServer peer = s.getNode().findServer("HUB.example.net");
 		assertNotNull(peer);
 		assertEquals(HUB_NAME, peer.getName());
@@ -102,6 +103,43 @@ class Stage3LinkTest extends ServerTestBase {
 			assertEquals(Integer.toString(i), hub.readCommand("PONG").getParam(1));
 		}
 		assertTrue(System.currentTimeMillis()-start < 1500, "a user would wait 2s for each of these");
+	}
+
+	@Test
+	void serverIsAcceptedWithOrWithoutHopCountAndToken() throws IOException {
+		IrcServer s = start(nodeSettings());
+		// ngIRCd's form (name and info), then RFC 1459's (name, hop count, info): D116
+		TestClient ng = connect(s);
+		ng.send("PASS "+HUB_PASSWORD+" 0210-IRC+ ngIRCd|26:CHLMSXZ");
+		ng.send("SERVER "+HUB_NAME+" :name and info");
+		assertEquals(3, ng.readCommand("SERVER").getParamCount());
+		RemoteServer peer = s.getNode().findServer(HUB_NAME);
+		assertNotNull(peer);
+		assertEquals(1, peer.getHopCount());
+		assertEquals("name and info", peer.getInfo());
+		ng.close();
+		TestClient old = connect(s);
+		old.send("PASS "+SPOKE_PASSWORD+" 0210 x|");
+		old.send("SERVER "+SPOKE_NAME+" 1 :hop and info");
+		old.readCommand("SERVER");
+		assertEquals("hop and info", s.getNode().findServer(SPOKE_NAME).getInfo());
+		// one parameter is not enough
+		TestClient bad = connect(s);
+		bad.send("PASS "+NOLINK_PASSWORD+" 0210 x|");
+		bad.send("SERVER "+NOLINK_NAME);
+		assertTrue(bad.readCommand("ERROR").getLastParam().contains("SERVER"));
+	}
+
+	@Test
+	void aUserIsIntroducedToALinkWithItsServerAsPrefix() throws IOException {
+		IrcServer s = start(nodeSettings());
+		TestClient hub = connect(s);
+		link(hub, HUB_NAME, HUB_PASSWORD);
+		register(s, "alice");
+		IrcMessage nick = hub.readCommand("NICK");
+		assertEquals("irc.example.net", nick.getPrefix().toString(), "ngIRCd refuses a server's NICK without a prefix (D116)");
+		assertEquals("alice", nick.getParam(0));
+		assertEquals(7, nick.getParamCount());
 	}
 
 	@Test
