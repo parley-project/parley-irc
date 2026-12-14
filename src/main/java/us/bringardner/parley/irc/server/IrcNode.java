@@ -874,6 +874,27 @@ public class IrcNode extends BaseObject {
 	}
 
 	/** Send a message to every link but one (null: all) */
+	/** A WALLOPS from this server to the users that want them and to the other servers (RFC 2812 sections 3.1.8 and 3.4.7) */
+	void wallopsFromHere(String text) {
+		IrcMessage out = IrcMessage.of(getPrefix(), "WALLOPS", java.util.Collections.singletonList(text));
+		for (IrcUser u : getUsers()) {
+			if( u.hasMode('w') && !(u instanceof RemoteUser) ) {
+				u.send(out);
+			}
+		}
+		sendToLinks(out, null);
+	}
+
+	/** @return the first server known to this one whose name matches the mask (RFC 2812 section 3.4.7), or null */
+	RemoteServer findServerByMask(String mask) {
+		for (RemoteServer s : getServers()) {
+			if( us.bringardner.parley.irc.protocol.Masks.matches(mask, s.getName(), caseMapping) ) {
+				return s;
+			}
+		}
+		return null;
+	}
+
 	void sendToLinks(IrcMessage msg, ClientSession except) {
 		for (ClientSession link : getLinks()) {
 			if( link != except ) {

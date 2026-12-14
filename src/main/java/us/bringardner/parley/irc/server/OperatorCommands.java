@@ -202,30 +202,45 @@ class OperatorCommands {
 			return;
 		}
 		String name = msg.getParam(0);
-		if( msg.getParamCount() > 2 ) {
-			numeric(Numeric.ERR_NOSUCHSERVER, msg.getParam(2), "Connecting from another server is not supported");
+		if( msg.getParamCount() > 2 && !msg.getParam(2).isEmpty()
+				&& !us.bringardner.parley.irc.protocol.Masks.matches(msg.getParam(2), node.getName(), node.getCaseMapping()) ) {
+			// RFC 2812 section 3.4.7: the first server that matches is asked to make the attempt
+			RemoteServer remote = node.findServerByMask(msg.getParam(2));
+			if( remote == null ) {
+				numeric(Numeric.ERR_NOSUCHSERVER, msg.getParam(2), "No such server");
+				return;
+			}
+			remote.getLink().send(IrcMessage.of(Prefix.server(me().getNickname()), "CONNECT",
+					Arrays.asList(name, msg.getParamCount() > 1 ? msg.getParam(1) : "0", msg.getParam(2))));
+			notice("Connect request for "+name+" sent to "+remote.getName());
 			return;
 		}
 		LinkDialer dialer = session.getServer().getDialer();
-		LinkDialer.Target t = dialer == null ? null : dialer.find(name);
-		if( t == null ) {
+		if( dialer == null || dialer.find(name) == null ) {
 			numeric(Numeric.ERR_NOSUCHSERVER, name, "No such server");
 			return;
 		}
+		dial(session, name, this::notice);
+	}
+
+	/** Try the link {@code name}, as configured; what happens goes to {@code report} */
+	static void dial(ClientSession session, String name, java.util.function.Consumer<String> report) {
+		LinkDialer dialer = session.getServer().getDialer();
+		LinkDialer.Target t = dialer == null ? null : dialer.find(name);
+		if( t == null ) {
+			report.accept("No such server: "+name);
+			return;
+		}
 		try {
-			notice("Connecting to "+t.name);
-			dialer.connect(t.name).whenComplete((v, e) -> notice(e == null
+			report.accept("Connecting to "+t.name);
+			dialer.connect(t.name).whenComplete((v, e) -> report.accept(e == null
 					? "Connection to "+t.name+" opened: waiting for it to answer"
 					: "Connection to "+t.name+" failed: "+(e.getCause() != null ? e.getCause() : e).getMessage()));
 		} catch (java.io.IOException e) {
-			notice("Connection to "+t.name+" failed: "+e.getMessage());
+			report.accept("Connection to "+t.name+" failed: "+e.getMessage());
 		}
 	}
 
-	/**
-	 * RFC 2812 section 3.7.3: {@code SQUIT server comment}, for operators: break the link to a server that is
-	 * linked to this one. (Telling another server to break a link of its own is not supported.)
-	 */
 	void squit(IrcMessage msg) {
 		if( !session.needParams(msg, 2) ) {
 			return;
@@ -234,11 +249,17 @@ class OperatorCommands {
 			numeric(Numeric.ERR_NOPRIVILEGES, "Permission Denied- You're not an IRC operator");
 			return;
 		}
-		RemoteServer peer = node.findServer(msg.getParam(0));
-		if( peer == null || !peer.isPeer() ) {
+		RemoteServer target = node.findServer(msg.getParam(0));
+		if( target == null ) {
 			numeric(Numeric.ERR_NOSUCHSERVER, msg.getParam(0), "No such server");
 			return;
 		}
-		peer.getLink().closeLink(msg.getParam(1));
+		if( target.isPeer() ) {
+			target.getLink().closeLink(msg.getParam(1));
+			return;
+		}
+		// RFC 2812 section 3.1.8: sent on to the remote server, which breaks its link toward this one
+		target.getLink().send(IrcMessage.of(Prefix.server(me().getNickname()), "SQUIT", Arrays.asList(target.getName(), msg.getParam(1))));
+		notice("Disconnect request for "+target.getName()+" sent");
 	}
 }

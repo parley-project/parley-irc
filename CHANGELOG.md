@@ -12,6 +12,12 @@
 
 ### Added
 
+- **Stage 3, CONNECT and SQUIT for other servers** (RFC 2812 sections 3.4.7 and 3.1.8; decision D94): an operator's
+  `CONNECT target port remote` is sent to the first server whose name matches `remote` (402 when none does), which makes the attempt
+  (only for a link it has configured), tells the users that want WALLOPS who asked, and answers the operator with NOTICEs. An
+  operator's `SQUIT server comment` for a server that isn't a direct link is sent on to that server, which says why in a WALLOPS and
+  breaks its link toward the operator; the servers between are not touched. A server only believes these from a user with mode `o`.
+  A NOTICE or PRIVMSG from a server to a user is delivered.
 - **Stage 3, services across links** (RFC 2813 sections 4.1.4 and 5.3.2; decision D93): a service is told to the other servers with
   `SERVICE name token distribution type hopcount :info` (in the burst after the users, and when it registers), kept from servers
   its distribution mask doesn't match, passed on only to servers it matches, and removed by QUIT or when its link goes. SERVLIST
@@ -31,7 +37,7 @@
   `NioClient`; the session sends PASS and SERVER first, and the link registers when the server answers with its own; with
   `autoConnect` the server is dialed at start and again after the link ends. `SQUIT <server> <comment>` (operators) breaks the
   link to a server that is linked here; `LINKS [mask]` lists the servers; `STATS l` lists each link with its traffic.
-  Not built: CONNECT or SQUIT of another server's link, TLS certificate checks beyond NioClient's, compression.
+  Not built: TLS certificate checks beyond NioClient's, compression.
 - **Stage 3 step (c), recovering from a split** (RFC 2811 3.1, 4.2.7, 5.1, 5.2.5; RFC 2813 5.6, 5.7; decisions D85 to
   D87): three settings, all in seconds and off at 0: `nickDelay` keeps the nickname of a user lost to a split or
   killed (local users get 433 until it is over, or until the user comes back); `channelDelay` keeps a `#` channel that

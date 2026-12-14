@@ -216,6 +216,9 @@ final class ServerLink {
 			case "SQUERY":
 				squery(msg);
 				break;
+			case "CONNECT":
+				connect(msg);
+				break;
 			case "QUIT":
 				quit(msg);
 				break;
@@ -322,7 +325,34 @@ final class ServerLink {
 	}
 
 	/** RFC 2813 section 4.1.6: {@code SQUIT server comment}, a server behind the peer, or the peer or this server */
+	/** An operator of another server asked for this one to dial (or for a server beyond) */
+	private void connect(IrcMessage msg) {
+		RemoteUser from = userOrigin(msg);
+		if( from == null || !from.hasMode('o') || msg.getParamCount() < 1 ) {
+			return;
+		}
+		String remote = msg.getParamCount() > 2 ? msg.getParam(2) : "";
+		if( !remote.isEmpty() && !Masks.matches(remote, node.getName(), node.getCaseMapping()) ) {
+			RemoteServer next = node.findServerByMask(remote);
+			if( next != null && next.getLink() != session ) {
+				next.getLink().send(msg);
+			} else {
+				from.send(IrcMessage.numeric(node.getPrefix(), us.bringardner.parley.irc.protocol.Numeric.ERR_NOSUCHSERVER, from.getNickname(), remote, "No such server"));
+			}
+			return;
+		}
+		String target = msg.getParam(0);
+		// RFC 2812 section 3.4.7: a remote CONNECT is told to the users that want WALLOPS
+		node.wallopsFromHere("Remote CONNECT "+target+" "+(msg.getParamCount() > 1 ? msg.getParam(1) : "")+" from "+from.getNickname());
+		OperatorCommands.dial(session, target, text ->
+				from.send(IrcMessage.of(node.getPrefix(), "NOTICE", Arrays.asList(from.getNickname(), text))));
+	}
+
 	private void squit(IrcMessage msg) {
+		if( msg.getPrefix() != null && node.findUser(msg.getPrefix().getName()) != null ) {
+			operatorSquit(msg);
+			return;
+		}
 		RemoteServer from = origin(msg);
 		if( from == null ) {
 			session.closeLink("Unknown origin "+msg.getPrefix());
@@ -381,6 +411,26 @@ final class ServerLink {
 	}
 
 	/** KILL a user everywhere: the servers are told, and a user of this server is disconnected */
+	/** :operator SQUIT server :comment, RFC 2812 section 3.1.8, on its way to the server that is to break its link */
+	private void operatorSquit(IrcMessage msg) {
+		RemoteUser from = userOrigin(msg);
+		if( from == null || !from.hasMode('o') || msg.getParamCount() < 1 ) {
+			return;
+		}
+		String name = msg.getParam(0);
+		String comment = msg.getParamCount() > 1 ? msg.getParam(1) : "No reason";
+		if( node.getCaseMapping().equals(name, node.getName()) ) {
+			// the server told to disconnect its peer says why, in a WALLOPS
+			node.wallopsFromHere(comment+" (SQUIT "+name+" from "+from.getNickname()+")");
+			session.closeLink("SQUIT "+name+" by "+from.getNickname()+": "+comment);
+			return;
+		}
+		RemoteServer target = node.findServer(name);
+		if( target != null && target.getLink() != session ) {
+			target.getLink().send(msg);
+		}
+	}
+
 	private void kill(IrcUser u, String comment) {
 		node.reserveNick(u.getNickname());
 		node.sendToLinks(IrcMessage.of(Prefix.server(node.getName()), "KILL", Arrays.asList(u.getNickname(), comment)), null);
@@ -570,6 +620,16 @@ final class ServerLink {
 
 	// :user PRIVMSG|NOTICE target :text, to a user: delivered here or passed toward the user (channels come with the next part)
 	private void message(IrcMessage msg, String cmd) {
+		if( msg.getPrefix() != null && node.findUser(msg.getPrefix().getName()) == null && msg.getParamCount() >= 2
+				&& !IrcSyntax.looksLikeChannel(msg.getParam(0)) ) {
+			// from a server, to a user (the answer to an operator's remote command)
+			RemoteServer fromServer = origin(msg);
+			IrcUser to = node.findUser(msg.getParam(0));
+			if( fromServer != null && to != null ) {
+				to.send(IrcMessage.of(Prefix.server(fromServer.getName()), cmd, Arrays.asList(to.getNickname(), msg.getParam(1))));
+			}
+			return;
+		}
 		RemoteUser from = userOrigin(msg);
 		if( from == null || msg.getParamCount() < 2 ) {
 			return;
