@@ -2,9 +2,13 @@
 
 ## parley-irc 2.0.0 (unreleased)
 
+### Added (2026-12-16: the links as records)
+
+- The `links` setting is described as a list of records (parley-core `SettingType.RECORDS`), one for each server this one may dial, with the fields `name`, `host`, `port`, `secure`, `password` and `autoConnect`: `name=irc2.example,host=10.0.0.2,port=6697,secure=true,password=@env:LINK,autoConnect=true;name=irc3.example,host=h3`. They are the settings `link.<name>.host`, `.port`, `.secure`, `.password` and `.autoConnect` in one value. The older form, a list of names with the `link.<name>.*` settings, is still read (a value with `=` is the new form). The server refuses a name that is not a server name, a missing host and a password that is not a reference.
+
 ### Added (2026-12-16: IrcServer describes its settings)
 
-- `IrcServer.getSettingDescriptors()` describes `password` (a reference to where the PASS password is kept), `numeric005`, `links`, `linkRetry`, `linkRetryMax` and `linkCompression` with the settings every Parley server has, so an application that asks a server for its settings (parley-server-admin) shows them, with a label, a description, a default and the allowed values. The server checks them: a password that is not a reference, a link name that is not a server name, a number that is not one. A value an application gives (`applySettings`) wins over the properties; the properties still work as before. The `link.<name>.*` settings of each link are not described yet.
+- `IrcServer.getSettingDescriptors()` describes `password` (a reference to where the PASS password is kept), `numeric005`, `links`, `linkRetry`, `linkRetryMax` and `linkCompression` with the settings every Parley server has, so an application that asks a server for its settings (parley-server-admin) shows them, with a label, a description, a default and the allowed values. The server checks them: a password that is not a reference, a link name that is not a server name, a number that is not one. A value an application gives (`applySettings`) wins over the properties; the properties still work as before. The settings of each link are described with the links (see above).
 
 ### Changed
 

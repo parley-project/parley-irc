@@ -46,13 +46,16 @@ import us.bringardner.parley.files.credentials.CredentialRequest;
 import us.bringardner.parley.files.credentials.Credentials;
 import us.bringardner.parley.core.hub.Hub;
 import us.bringardner.parley.core.hub.HubConnectSettings;
+import us.bringardner.parley.core.setting.Records;
 import us.bringardner.parley.net.client.UpstreamHealth;
 
 /**
  * The links this server dials (decision D76, RFC 2813 section 5.3, RFC 2812 section 3.4.7). The servers it
  * may dial are settings of the IRC server, each by the name of the server it links to:
  * <ul>
- * <li>{@code <prefix>.links}: the names, separated by commas</li>
+ * <li>{@code <prefix>.links}: either records, {@code name=irc2.example,host=...,port=...,secure=...,password=...,autoConnect=...;name=...}
+ * (see {@link us.bringardner.parley.core.setting.Records}; the fields are the ones below without the {@code link.<name>.}), or the older
+ * form: the names, separated by commas, with the settings below for each</li>
  * <li>{@code <prefix>.link.<name>.host}: where to connect (required)</li>
  * <li>{@code <prefix>.link.<name>.port}: the port (default 6667, or 6697 with TLS)</li>
  * <li>{@code <prefix>.link.<name>.secure}: true for TLS from the first byte (RFC 7194; default false)</li>
@@ -123,38 +126,27 @@ final class LinkDialer implements Closeable {
 		UpstreamHealth.SimplePolicy policy = new UpstreamHealth.SimplePolicy().setMaxTries(0).setMinHoldOff(retryMillis).setMaxHoldOff(retryMax);
 		String list = server.setting(IrcServer.PROPERTY_LINKS, null);
 		boolean auto = false;
-		if( list != null ) {
+		if( list != null && Records.isRecords(list) ) {
+			// links as records: name=irc2.example,host=...,port=...,secure=...,password=...,autoConnect=...
+			List<Map<String, String>> records;
+			try {
+				records = Records.parse(list);
+			} catch (IllegalArgumentException e) {
+				throw new IOException(server.propertyName(IrcServer.PROPERTY_LINKS)+": "+e.getMessage());
+			}
+			for (Map<String, String> r : records) {
+				auto |= addTarget(r.get("name"), server.propertyName(IrcServer.PROPERTY_LINKS)+" record "+r.get("name")+" ",
+						r.get("host"), r.get("port"), r.get("secure"), r.get("password"), r.get("autoConnect"), policy);
+			}
+		} else if( list != null ) {
 			for (String name : list.split(",")) {
 				name = name.trim();
 				if( name.isEmpty() ) {
 					continue;
 				}
 				String p = server.propertyName("link."+name+".");
-				if( !us.bringardner.parley.irc.protocol.IrcSyntax.isServerName(name) ) {
-					throw new IOException(server.propertyName(IrcServer.PROPERTY_LINKS)+" names "+name+", which is not a server name");
-				}
-				String host = server.getProperty(p+"host");
-				if( host == null || host.trim().isEmpty() ) {
-					throw new IOException("The link to "+name+" has no host: set "+p+"host");
-				}
-				int port = 0;
-				String portText = server.getProperty(p+"port");
-				if( portText != null && !portText.trim().isEmpty() ) {
-					try {
-						port = Integer.parseInt(portText.trim());
-					} catch (NumberFormatException e) {
-						throw new IOException(p+"port is "+portText+": it must be a number");
-					}
-				}
-				String ref = server.getProperty(p+"password");
-				if( ref != null && !ref.isEmpty() && !CredentialRef.isReference(ref) ) {
-					throw new IOException(p+"password must name where the password is kept (@keychain:..., @file:..., @env:...), not hold it");
-				}
-				boolean autoConnect = Boolean.parseBoolean(server.getProperty(p+"autoConnect", "false").trim());
-				auto |= autoConnect;
-				targets.put(name.toLowerCase(Locale.ROOT), new Target(name, host.trim(), port,
-						Boolean.parseBoolean(server.getProperty(p+"secure", "false").trim()), ref == null || ref.isEmpty() ? null : ref, autoConnect,
-						new UpstreamHealth(policy)));
+				auto |= addTarget(name, p, server.getProperty(p+"host"), server.getProperty(p+"port"), server.getProperty(p+"secure"),
+						server.getProperty(p+"password"), server.getProperty(p+"autoConnect"), policy);
 			}
 		}
 		timer = auto ? Executors.newSingleThreadScheduledExecutor(run -> {
@@ -162,6 +154,33 @@ final class LinkDialer implements Closeable {
 			t.setDaemon(true);
 			return t;
 		}) : null;
+	}
+
+	/** @return true if the link is dialed automatically; where is what the messages call the link's settings */
+	private boolean addTarget(String name, String where, String host, String portText, String secureText, String ref, String autoText,
+			UpstreamHealth.SimplePolicy policy) throws IOException {
+		if( name == null || !us.bringardner.parley.irc.protocol.IrcSyntax.isServerName(name) ) {
+			throw new IOException(server.propertyName(IrcServer.PROPERTY_LINKS)+" names "+name+", which is not a server name");
+		}
+		if( host == null || host.trim().isEmpty() ) {
+			throw new IOException("The link to "+name+" has no host: set "+where+"host");
+		}
+		int port = 0;
+		if( portText != null && !portText.trim().isEmpty() ) {
+			try {
+				port = Integer.parseInt(portText.trim());
+			} catch (NumberFormatException e) {
+				throw new IOException(where+"port is "+portText+": it must be a number");
+			}
+		}
+		if( ref != null && !ref.isEmpty() && !CredentialRef.isReference(ref) ) {
+			throw new IOException(where+"password must name where the password is kept (@keychain:..., @file:..., @env:...), not hold it");
+		}
+		boolean autoConnect = autoText != null && Boolean.parseBoolean(autoText.trim());
+		targets.put(name.toLowerCase(Locale.ROOT), new Target(name, host.trim(), port,
+				secureText != null && Boolean.parseBoolean(secureText.trim()), ref == null || ref.isEmpty() ? null : ref, autoConnect,
+				new UpstreamHealth(policy)));
+		return autoConnect;
 	}
 
 	/** A setting that is a number of seconds */

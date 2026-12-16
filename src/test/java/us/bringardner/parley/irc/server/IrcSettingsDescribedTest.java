@@ -95,4 +95,66 @@ class IrcSettingsDescribedTest {
 		assertTrue(check(IrcServer.PROPERTY_LINKS, "irc2.example").isEmpty());
 		assertTrue(check(IrcServer.PROPERTY_LINKS, "").isEmpty());
 	}
+
+	@Test
+	void theLinksAreRecordsWithTheFieldsOfALink() {
+		SettingDescriptor links = describe(IrcServer.PROPERTY_LINKS);
+		assertEquals(SettingType.RECORDS, links.getType());
+		List<String> keys = new java.util.ArrayList<String>();
+		for (SettingDescriptor f : links.getFields()) {
+			keys.add(f.getKey());
+		}
+		assertEquals(List.of("name", "host", "port", "secure", "password", "autoConnect"), keys);
+		assertTrue(check(IrcServer.PROPERTY_LINKS, "name=irc2.example,host=10.0.0.2,port=6697,secure=true,password=@env:LINK,autoConnect=true;name=irc3.example,host=h3").isEmpty());
+		assertEquals(1, check(IrcServer.PROPERTY_LINKS, "name=irc2.example").size(), "a host is needed");
+		assertEquals(1, check(IrcServer.PROPERTY_LINKS, "name=irc2.example,host=h,port=99999").size());
+		assertEquals(1, check(IrcServer.PROPERTY_LINKS, "name=not a name,host=h").size(), "the server says a name is not a server name");
+		assertEquals(1, check(IrcServer.PROPERTY_LINKS, "name=irc2.example,host=h,password=hunter2").size(), "a password is a reference");
+		assertEquals(1, check(IrcServer.PROPERTY_LINKS, "name=a.example,host=h;name=A.example,host=h").size(), "a name once");
+	}
+
+	@Test
+	void linksGivenAsRecordsAreTheOnesTheServerMayDial() throws Exception {
+		Map<String, String> m = new HashMap<String, String>();
+		m.put(server.propertyName(IrcServer.PROPERTY_LINKS),
+				"name=irc2.example,host=127.0.0.1,port=7000,secure=true,autoConnect=false;name=irc3.example,host=h3");
+		assertTrue(server.validateSettings(m).isEmpty());
+		server.applySettings(m);
+		LinkDialer dialer = new LinkDialer(server);
+		try {
+			assertEquals(List.of("irc2.example", "irc3.example"), dialer.names());
+			LinkDialer.Target two = dialer.find("irc2.example");
+			assertEquals("127.0.0.1", two.host);
+			assertEquals(7000, two.port);
+			assertTrue(two.secure);
+			assertFalse(two.autoConnect);
+			LinkDialer.Target three = dialer.find("irc3.example");
+			assertEquals(IrcServer.DEFAULT_PORT, three.port, "the port the protocol uses when none is given");
+			assertFalse(three.secure);
+		} finally {
+			dialer.close();
+		}
+	}
+
+	@Test
+	void theOlderListOfNamesWithLinkSettingsIsStillRead() throws Exception {
+		System.setProperty("parley.irc.links", "old.example");
+		System.setProperty("parley.irc.link.old.example.host", "10.1.1.1");
+		System.setProperty("parley.irc.link.old.example.port", "7001");
+		try {
+			LinkDialer dialer = new LinkDialer(new IrcServer(IrcServer.PROPERTY_PREFIX, 0));
+			try {
+				assertEquals(List.of("old.example"), dialer.names());
+				assertEquals(7001, dialer.find("old.example").port);
+			} finally {
+				dialer.close();
+			}
+			assertTrue(check(IrcServer.PROPERTY_LINKS, "old.example,other.example").isEmpty());
+			assertEquals(1, check(IrcServer.PROPERTY_LINKS, "old.example,not a name").size());
+		} finally {
+			System.clearProperty("parley.irc.links");
+			System.clearProperty("parley.irc.link.old.example.host");
+			System.clearProperty("parley.irc.link.old.example.port");
+		}
+	}
 }

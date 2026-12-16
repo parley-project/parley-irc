@@ -41,6 +41,7 @@ import javax.net.ssl.SSLContext;
 import us.bringardner.parley.irc.protocol.IrcHubDecoder;
 import us.bringardner.parley.core.hub.HubListener;
 import us.bringardner.parley.core.hub.HubTlsProfile;
+import us.bringardner.parley.core.setting.Records;
 import us.bringardner.parley.core.setting.SettingDescriptor;
 import us.bringardner.parley.core.setting.SettingProblem;
 import us.bringardner.parley.core.setting.SettingType;
@@ -360,9 +361,23 @@ public class IrcServer extends ParleyServer {
 				.setter(value -> apply(PROPERTY_NUMERIC_005, value))
 				.getter(() -> setting(PROPERTY_NUMERIC_005, NUMERIC_005_ISUPPORT))
 				.build());
-		ret.add(SettingDescriptor.builder(PROPERTY_LINKS, SettingType.LIST)
+		ret.add(SettingDescriptor.builder(PROPERTY_LINKS, SettingType.RECORDS)
 				.label("Servers to link to")
-				.description("The names of the IRC servers this one may dial, separated by commas. Each one needs its own link.<name>.host setting.")
+				.description("The IRC servers this one may dial, one record for each. The name is the server's name (what it calls itself).")
+				.fields(
+						SettingDescriptor.builder("name", SettingType.TEXT).label("Server name")
+								.description("The name of the server to link to, as it names itself.").required(true).build(),
+						SettingDescriptor.builder("host", SettingType.TEXT).label("Host")
+								.description("Where to connect: a host name or an address.").required(true).build(),
+						SettingDescriptor.builder("port", SettingType.WHOLE_NUMBER).label("Port")
+								.description("The port to connect to. Empty is " + DEFAULT_PORT + ", or " + DEFAULT_SECURE_PORT + " with TLS.")
+								.min(0).max(65535).build(),
+						SettingDescriptor.builder("secure", SettingType.TRUE_FALSE).label("TLS")
+								.description("true for TLS from the first byte (RFC 7194).").defaultValue("false").build(),
+						SettingDescriptor.builder("password", SettingType.SECRET).label("Link password")
+								.description("Where the password sent with PASS is kept: a reference such as @keychain:..., @file:... or @env:..., never the password itself.").build(),
+						SettingDescriptor.builder("autoConnect", SettingType.TRUE_FALSE).label("Dial automatically")
+								.description("true to dial when this server starts, and again after the link ends.").defaultValue("false").build())
 				.setter(value -> apply(PROPERTY_LINKS, value))
 				.getter(() -> setting(PROPERTY_LINKS, ""))
 				.build());
@@ -405,7 +420,23 @@ public class IrcServer extends ParleyServer {
 					"must name where the password is kept (@keychain:..., @file:..., @env:...), not hold it"));
 		}
 		String links = values.get(propertyName(PROPERTY_LINKS));
-		if( links != null ) {
+		if( links != null && Records.isRecords(links) ) {
+			try {
+				for (Map<String, String> link : Records.parse(links)) {
+					String name = link.get("name");
+					if( name != null && !name.isEmpty() && !us.bringardner.parley.irc.protocol.IrcSyntax.isServerName(name) ) {
+						ret.add(new SettingProblem(propertyName(PROPERTY_LINKS), name+" is not a server name"));
+					}
+					String ref = link.get("password");
+					if( ref != null && !ref.isEmpty() && !CredentialRef.isReference(ref) ) {
+						ret.add(new SettingProblem(propertyName(PROPERTY_LINKS),
+								"the password of the link to "+name+" must name where it is kept (@keychain:..., @file:..., @env:...), not hold it"));
+					}
+				}
+			} catch (IllegalArgumentException e) {
+				// the descriptor has already said what is wrong with the form
+			}
+		} else if( links != null ) {
 			for (String name : links.split(",")) {
 				name = name.trim();
 				if( !name.isEmpty() && !us.bringardner.parley.irc.protocol.IrcSyntax.isServerName(name) ) {
