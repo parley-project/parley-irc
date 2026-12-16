@@ -55,7 +55,7 @@ import us.bringardner.parley.net.nio.INioHandler;
  * channels.
  * <p>
  * Timers use the connection's deadline: the registration timeout, the answer to the server's
- * PING. Flood control (RFC 2812 section 5.8: each message moves the client's timer
+ * PING. Flood control (RFC 2813 section 5.8: each message moves the client's timer
  * floodPenalty on; while it is more than floodLimit ahead of the clock, the message waits) is
  * the connection's input throttle (parley-net); a server link is not throttled.
  * <p>

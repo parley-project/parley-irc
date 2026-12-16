@@ -73,7 +73,7 @@ import us.bringardner.parley.irc.protocol.Prefix;
  * <li>{@code registrationTimeout}: how long a connection has to register (default 60s)</li>
  * <li>{@code pingInterval}: quiet time before the server sends PING (default 2m)</li>
  * <li>{@code pingTimeout}: how long the client has to answer it (default 2m)</li>
- * <li>{@code floodPenalty}, {@code floodLimit}: flood control (RFC 2812 section 5.8, defaults 2s
+ * <li>{@code floodPenalty}, {@code floodLimit}: flood control (RFC 2813 section 5.8, defaults 2s
  *     and 10s)</li>
  * <li>{@code maxSendQueue}: bytes waiting to be sent to a client before it is dropped
  *     (default 1048576)</li>
@@ -147,9 +147,9 @@ public class IrcNode extends BaseObject {
 	public static final long DEFAULT_REGISTRATION_TIMEOUT = 60_000;
 	public static final long DEFAULT_PING_INTERVAL = 120_000;
 	public static final long DEFAULT_PING_TIMEOUT = 120_000;
-	/** RFC 2812 section 5.8: each message moves the client's timer 2 seconds on */
+	/** RFC 2813 section 5.8: each message moves the client's timer 2 seconds on */
 	public static final long DEFAULT_FLOOD_PENALTY = 2_000;
-	/** RFC 2812 section 5.8: a client's timer may run up to 10 seconds ahead */
+	/** RFC 2813 section 5.8: a client's timer may run up to 10 seconds ahead */
 	public static final long DEFAULT_FLOOD_LIMIT = 10_000;
 	public static final int DEFAULT_MAX_SEND_QUEUE = 1024*1024;
 	/** The most channels a user may be on at once (sent as CHANLIMIT) */

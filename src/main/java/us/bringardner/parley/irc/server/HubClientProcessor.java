@@ -88,26 +88,18 @@ final class HubClientProcessor implements HubProcessor {
 		pump(connection);
 	}
 
-	// Handle the waiting messages while the throttle lets them go; when none is left, take what the inflater still has
+	// Handle the message, then the lines the inflater still holds (only a link inflates, and a link has no flood control)
 	private void pump(HubConnection connection) {
 		for (;;) {
-			ByteBuffer frame = waiting.peek();
-			if( frame == null ) {
-				frame = decoder.drain();
-				if( frame == null ) {
+			ByteBuffer line = waiting.poll();
+			if( line == null ) {
+				line = decoder.drain();
+				if( line == null ) {
 					return;
 				}
-				waiting.add(frame);
-				continue;
 			}
-			long wait = transport.admit(System.currentTimeMillis());
-			if( wait > 0 ) {
-				transport.hold(wait);
-				return;
-			}
-			waiting.poll();
-			ByteBuffer line = frame;
-			run(connection, () -> session.received(line));
+			ByteBuffer l = line;
+			run(connection, () -> session.received(l));
 		}
 	}
 
@@ -119,9 +111,6 @@ final class HubClientProcessor implements HubProcessor {
 	@Override
 	public void onDeadline(HubConnection connection) {
 		long now = System.currentTimeMillis();
-		if( transport.isHoldOver(now) ) {
-			pump(connection);
-		}
 		if( transport.isSessionDue(now) ) {
 			run(connection, session::deadline);
 		}

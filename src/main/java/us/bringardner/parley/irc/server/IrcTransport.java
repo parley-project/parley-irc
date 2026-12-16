@@ -45,7 +45,7 @@ interface IrcTransport {
 
 	boolean isCompressed();
 
-	/** @param penaltyMillis 0 or less turns the throttle off (see parley-net's InputThrottle) */
+	/** @param penaltyMillis 0 or less turns the throttle off (see HubConnection.setInputThrottle(long, long)) */
 	void setInputThrottle(long penaltyMillis, long limitMillis);
 
 	/** @param millis from now; the session's timers */

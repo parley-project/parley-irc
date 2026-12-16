@@ -34,7 +34,7 @@ import org.junit.jupiter.api.Test;
 
 import us.bringardner.parley.irc.protocol.IrcMessage;
 
-/** Registration and ping timeouts, and flood control (RFC 2812 section 5.8) */
+/** Registration and ping timeouts, and flood control (RFC 2813 section 5.8) */
 class TimersTest extends ServerTestBase {
 
 	@Test

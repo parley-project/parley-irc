@@ -26,15 +26,13 @@ import java.nio.ByteBuffer;
 import us.bringardner.parley.core.hub.HubConnection;
 import us.bringardner.parley.io.compress.Compression;
 import us.bringardner.parley.io.compress.StreamEncoder;
-import us.bringardner.parley.net.server.InputThrottle;
 import us.bringardner.parley.net.server.LoginSession;
 import us.bringardner.parley.net.server.ParleySession;
 
 /**
- * An {@link IrcTransport} on a connection the hub made. The hub has one deadline and a throttle by bytes, but a session
- * has several timers and IRC's flood control (RFC 2812 section 5.8) counts messages, so this keeps them: the session's
- * deadline, the time a held message may go on, and the time to see if the connection has been quiet. The connection gets
- * the earliest.
+ * An {@link IrcTransport} on a connection the hub made. The hub has one deadline, but a session has two timers, so this
+ * keeps them: the session's deadline and the time to see if the connection has been quiet. The connection gets the
+ * earliest. IRC's flood control (RFC 2813 section 5.8) is the hub connection's message throttle.
  */
 final class HubTransport implements IrcTransport {
 
@@ -45,10 +43,8 @@ final class HubTransport implements IrcTransport {
 	private final Object writeLock = new Object();
 	private StreamEncoder encoder;
 	private final Object lock = new Object();
-	private InputThrottle throttle;
 	// epoch milliseconds, 0 = none
 	private long sessionDeadline;
-	private long throttleDue;
 	private long idleCheckDue;
 
 	/** @param login the connection's login state; null for a connection this server dialed, on which nobody logs in */
@@ -126,14 +122,7 @@ final class HubTransport implements IrcTransport {
 
 	@Override
 	public void setInputThrottle(long penaltyMillis, long limitMillis) {
-		synchronized (lock) {
-			throttle = penaltyMillis > 0 ? new InputThrottle(penaltyMillis, limitMillis) : null;
-			if( throttleDue != 0 ) {
-				// a message that is waiting is let through again, by the new throttle
-				throttleDue = System.currentTimeMillis();
-				apply();
-			}
-		}
+		connection.setInputThrottle(penaltyMillis, limitMillis);
 	}
 
 	@Override
@@ -155,35 +144,6 @@ final class HubTransport implements IrcTransport {
 	@Override
 	public LoginSession getLogin() {
 		return login;
-	}
-
-	/** @return 0 if the next message may be handled now, else how many milliseconds it waits (it is counted when it goes) */
-	long admit(long now) {
-		synchronized (lock) {
-			return throttle == null ? 0 : throttle.admit(now);
-		}
-	}
-
-	/** Stop reading until {@code waitMillis} have passed (see {@link #isHoldOver}) */
-	void hold(long waitMillis) {
-		synchronized (lock) {
-			throttleDue = System.currentTimeMillis()+Math.max(1, waitMillis);
-			connection.pauseReading();
-			apply();
-		}
-	}
-
-	/** @return true if a held message is waiting and its time has come; it is no longer held, and reading goes on */
-	boolean isHoldOver(long now) {
-		synchronized (lock) {
-			if( throttleDue == 0 || now < throttleDue ) {
-				return false;
-			}
-			throttleDue = 0;
-			apply();
-			connection.resumeReading();
-			return true;
-		}
 	}
 
 	/** @return true if the session's deadline is due (it is cleared; the session sets the next) */
@@ -218,10 +178,10 @@ final class HubTransport implements IrcTransport {
 		}
 	}
 
-	// the connection's deadline is the earliest of the three; called with the lock held
+	// the connection's deadline is the earliest of the two; called with the lock held
 	private void apply() {
 		long at = 0;
-		for (long due : new long[] {sessionDeadline, throttleDue, idleCheckDue}) {
+		for (long due : new long[] {sessionDeadline, idleCheckDue}) {
 			if( due != 0 && (at == 0 || due < at) ) {
 				at = due;
 			}
