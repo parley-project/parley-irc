@@ -6,7 +6,7 @@ import java.util.ServiceLoader;
 
 import org.junit.jupiter.api.Test;
 
-import us.bringardner.parley.net.server.AbstractNetServer;
+import us.bringardner.parley.net.server.ParleyServer;
 
 /** The server is listed in META-INF/services, so an application that offers servers to install finds it. */
 class ServerListedTest {
@@ -14,10 +14,10 @@ class ServerListedTest {
 	@Test
 	void ircServerIsListedAndCanBeMadeByItsClass() throws Exception {
 		boolean found = false;
-		for (ServiceLoader.Provider<AbstractNetServer> p : ServiceLoader.load(AbstractNetServer.class).stream()
+		for (ServiceLoader.Provider<ParleyServer> p : ServiceLoader.load(ParleyServer.class).stream()
 				.toArray(ServiceLoader.Provider[]::new)) {
 			found |= p.type() == IrcServer.class;
 		}
-		assertTrue(found, "IrcServer is not listed in META-INF/services/us.bringardner.parley.net.server.AbstractNetServer");
+		assertTrue(found, "IrcServer is not listed in META-INF/services/us.bringardner.parley.net.server.ParleyServer");
 	}
 }
