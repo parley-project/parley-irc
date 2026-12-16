@@ -92,7 +92,7 @@ class IrcTlsTest extends ServerTestBase {
 		c.setNick(nick);
 		c.setRegistrationTimeout(5000);
 		if( trusting ) {
-			c.getNioClient().setTrustManagers(trustTheTestCertificate());
+			c.setTrustManagers(trustTheTestCertificate());
 		}
 		return c;
 	}

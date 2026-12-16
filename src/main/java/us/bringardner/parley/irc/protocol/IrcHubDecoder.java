@@ -15,7 +15,7 @@
  *
  *	@author Tony Bringardner
  */
-package us.bringardner.parley.irc.server;
+package us.bringardner.parley.irc.protocol;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -23,7 +23,6 @@ import java.nio.ByteBuffer;
 
 import us.bringardner.parley.core.hub.HubDecoder;
 import us.bringardner.parley.core.hub.HubFrame;
-import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.io.compress.Compression;
 import us.bringardner.parley.net.nio.InflatingDecoder;
 import us.bringardner.parley.net.nio.LineFrameDecoder;
@@ -33,10 +32,10 @@ import us.bringardner.parley.net.nio.LineFrameDecoder;
  * message of each frame is a {@link ByteBuffer} holding one line. A line that is too long is cut, which uses up bytes
  * without making a frame; that is a frame of {@link #SKIPPED}, so the hub drops those bytes. Each connection has its own.
  */
-final class IrcHubDecoder implements HubDecoder {
+public final class IrcHubDecoder implements HubDecoder {
 
 	/** The message of a frame that only uses up bytes: ignore it */
-	static final Object SKIPPED = new Object();
+	public static final Object SKIPPED = new Object();
 
 	private final LineFrameDecoder lines = IrcMessage.newDecoder();
 	// Once the link is compressed (RFC 2813 section 5.3.1.1) what arrives is inflated first; the hub knows nothing of that
@@ -46,11 +45,11 @@ final class IrcHubDecoder implements HubDecoder {
 	 * From the next bytes the hub gives, what arrives is compressed (DEFLATE): called when the session decides the link is
 	 * compressed, after the last message that isn't, so the hub hasn't been asked for the bytes after it yet.
 	 */
-	void startCompression() {
+	public void startCompression() {
 		inflating = new InflatingDecoder(IrcMessage.newDecoder(), Compression.DEFLATE.newDecoder());
 	}
 
-	boolean isCompressed() {
+	public boolean isCompressed() {
 		return inflating != null;
 	}
 
@@ -61,7 +60,7 @@ final class IrcHubDecoder implements HubDecoder {
 	 * @return the next line that is already inflated, or null
 	 * @throws UncheckedIOException if the compressed bytes are damaged
 	 */
-	ByteBuffer drain() {
+	public ByteBuffer drain() {
 		InflatingDecoder d = inflating;
 		if( d == null ) {
 			return null;
@@ -74,7 +73,7 @@ final class IrcHubDecoder implements HubDecoder {
 	}
 
 	/** Free what the decompression holds */
-	void close() {
+	public void close() {
 		InflatingDecoder d = inflating;
 		if( d != null ) {
 			d.close();

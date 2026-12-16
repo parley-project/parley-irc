@@ -47,13 +47,18 @@ import us.bringardner.parley.irc.protocol.IrcFormatException;
 import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.irc.protocol.IrcSyntax;
 import us.bringardner.parley.irc.protocol.Prefix;
-import us.bringardner.parley.net.nio.INioConnection;
-import us.bringardner.parley.net.nio.INioHandler;
-import us.bringardner.parley.net.nio.NioClient;
+import us.bringardner.parley.core.SecureBaseObject;
+import us.bringardner.parley.core.hub.HubConnectSettings;
+import us.bringardner.parley.core.hub.HubConnection;
+import us.bringardner.parley.core.hub.HubOwner;
+import us.bringardner.parley.core.hub.HubProcessor;
+import us.bringardner.parley.core.hub.HubTlsProfile;
+import us.bringardner.parley.irc.protocol.IrcHubDecoder;
+import us.bringardner.parley.net.nio.ChannelHub;
 
 /**
- * An IRC client (RFC 2812, RFC 7194), on parley-net's {@link NioClient}: one reactor thread reads,
- * and writes are queued from any thread (decision D5). Set the nickname and the server, add an
+ * An IRC client (RFC 2812, RFC 7194), on a parley-net hub ({@link ChannelHub}): the hub reads, and writes
+ * may be made from any thread (decision D5). Set the nickname and the server, add an
  * {@link IrcListener}, then {@link #connect()}, which returns once the server has registered the
  * client (001). It answers PING itself, follows its own nickname through 433 and NICK, and knows
  * the channels it is on, their topics and their members.
@@ -61,7 +66,7 @@ import us.bringardner.parley.net.nio.NioClient;
  * TLS: {@link #setSecure(boolean)} speaks TLS from the first byte (the ircs port 6697 of RFC
  * 7194), and the server's certificate must match the host name unless
  * {@link #setVerifyHostname(boolean)} turns that off. Trust managers and client certificates are
- * those of {@link #getNioClient()}, which is a {@code SecureBaseObject}.
+ * those of this client, which is a {@code SecureBaseObject}.
  * <pre>
  * try (IrcClient irc = new IrcClient()) {
  *     irc.setHost("irc.example.net");
@@ -79,7 +84,7 @@ import us.bringardner.parley.net.nio.NioClient;
  *
  * @author Tony Bringardner
  */
-public class IrcClient implements Closeable {
+public class IrcClient extends SecureBaseObject implements Closeable {
 
 	/** RFC 7194 section 1: the plain port */
 	public static final int DEFAULT_PORT = 6667;
@@ -90,7 +95,8 @@ public class IrcClient implements Closeable {
 	/** How long quit() waits for the server to close the link (milliseconds) */
 	static final int QUIT_WAIT = 2000;
 
-	private final NioClient nioClient = new NioClient("irc-client");
+	// made when the client first connects, closed by close()
+	private ChannelHub hub;
 	private final List<IrcListener> listeners = new CopyOnWriteArrayList<IrcListener>();
 
 	// Settings
@@ -106,7 +112,7 @@ public class IrcClient implements Closeable {
 	private long registrationTimeout = 30000;
 
 	// State
-	private volatile INioConnection connection;
+	private volatile HubConnection connection;
 	private volatile CompletableFuture<String> registration = new CompletableFuture<String>();
 	// completes when the connection has closed
 	private volatile CompletableFuture<Void> closed = new CompletableFuture<Void>();
@@ -213,11 +219,6 @@ public class IrcClient implements Closeable {
 		this.registrationTimeout = milliSeconds;
 	}
 
-	/** @return the connection layer, for its TLS settings (trust managers, client certificate) */
-	public NioClient getNioClient() {
-		return nioClient;
-	}
-
 	public void addListener(IrcListener listener) {
 		listeners.add(listener);
 	}
@@ -259,21 +260,59 @@ public class IrcClient implements Closeable {
 			connectHost = host;
 			connectPort = getPort();
 			timeout = registrationTimeout;
-			nioClient.setDecoderFactory(IrcMessage::newDecoder);
-			nioClient.setSecure(secure);
-			nioClient.setVerifyHostname(verifyHostname);
+			startHub();
 		}
 		synchronized (channels) {
 			channels.clear();
 		}
 		try {
-			connection = nioClient.connectAndWait(connectHost, connectPort, new Handler());
+			connect(connectHost, connectPort, timeout);
 			awaitRegistration(timeout);
 		} finally {
 			synchronized (this) {
 				connecting = false;
 			}
 		}
+	}
+
+	// The hub has TLS for the client from its own settings: trust managers, client certificate, protocol
+	private void startHub() {
+		if( hub == null ) {
+			hub = new ChannelHub("irc-client", new HubOwner() {
+				@Override
+				public HubTlsProfile getTlsProfile(us.bringardner.parley.core.hub.HubListener listener) {
+					return new HubTlsProfile() {
+						@Override
+						public javax.net.ssl.SSLContext getSslContext() {
+							try {
+								return IrcClient.this.getSSLContext();
+							} catch (IOException e) {
+								throw new IllegalStateException("TLS can't be used: "+e.getMessage(), e);
+							}
+						}
+
+						@Override
+						public boolean isHostnameVerified() {
+							return verifyHostname;
+						}
+					};
+				}
+			});
+		}
+	}
+
+	private void connect(String connectHost, int connectPort, long timeout) throws IOException {
+		boolean tls;
+		synchronized (this) {
+			tls = secure;
+		}
+		HubConnectSettings settings = new HubConnectSettings(connectHost, connectPort).secure(tls).connectTimeout(timeout)
+				.factory(c -> {
+					IrcHubDecoder decoder = new IrcHubDecoder();
+					c.setDecoder(decoder);
+					return new Handler();
+				});
+		connection = hub.connect(settings);
 	}
 
 	private void awaitRegistration(long registrationTimeout) throws IOException {
@@ -295,7 +334,7 @@ public class IrcClient implements Closeable {
 
 	/** @return true once the server has registered the client, until the connection ends */
 	public boolean isConnected() {
-		INioConnection c = connection;
+		HubConnection c = connection;
 		return registered && c != null && c.isOpen();
 	}
 
@@ -305,7 +344,7 @@ public class IrcClient implements Closeable {
 	 * it doesn't. Not to be called from a listener.
 	 */
 	public void quit(String reason) throws IOException {
-		INioConnection c = connection;
+		HubConnection c = connection;
 		if( c == null || !c.isOpen() ) {
 			return;
 		}
@@ -327,11 +366,18 @@ public class IrcClient implements Closeable {
 	/** Close the connection and the client's reactor; safe to call again */
 	@Override
 	public void close() {
-		INioConnection c = connection;
+		HubConnection c = connection;
 		if( c != null ) {
 			c.close();
 		}
-		nioClient.close();
+		ChannelHub h;
+		synchronized (this) {
+			h = hub;
+			hub = null;
+		}
+		if( h != null ) {
+			h.close();
+		}
 	}
 
 	// ------------------------------------------------------------------ what the client knows
@@ -385,11 +431,18 @@ public class IrcClient implements Closeable {
 
 	/** Send any message */
 	public void send(IrcMessage msg) throws IOException {
-		INioConnection c = connection;
+		HubConnection c = connection;
 		if( c == null || !c.isOpen() ) {
 			throw new IOException("not connected");
 		}
-		c.write(msg.toBytes());
+		put(c, msg);
+	}
+
+	private static void put(HubConnection c, IrcMessage msg) throws IOException {
+		ByteBuffer b = msg.toBytes();
+		byte[] bytes = new byte[b.remaining()];
+		b.get(bytes);
+		c.write(bytes);
 	}
 
 	/** Send a line as it is, without its CR LF */
@@ -521,10 +574,10 @@ public class IrcClient implements Closeable {
 
 	// ------------------------------------------------------------------ messages from the server
 
-	private final class Handler implements INioHandler {
+	private final class Handler implements HubProcessor {
 
 		@Override
-		public void onConnect(INioConnection c) throws Exception {
+		public void onConnect(HubConnection c) {
 			String pass;
 			String n;
 			String u;
@@ -535,32 +588,52 @@ public class IrcClient implements Closeable {
 				u = getUser();
 				r = realName;
 			}
-			if( pass != null ) {
-				c.write(IrcMessage.of("PASS", pass).toBytes());
+			try {
+				if( pass != null ) {
+					put(c, IrcMessage.of("PASS", pass));
+				}
+				put(c, IrcMessage.of("NICK", n));
+				put(c, IrcMessage.of("USER", u, "0", "*", r));
+			} catch (IOException e) {
+				onError(c, e);
 			}
-			c.write(IrcMessage.of("NICK", n).toBytes());
-			c.write(IrcMessage.of("USER", u, "0", "*", r).toBytes());
+		}
+
+		// what the handler could not do (a write that failed, a message that broke it) ends the connection
+		@Override
+		public void onError(HubConnection c, Throwable error) {
+			if( errorText == null ) {
+				errorText = String.valueOf(error.getMessage() != null ? error.getMessage() : error);
+			}
+			c.close();
 		}
 
 		@Override
-		public void onMessage(INioConnection c, ByteBuffer frame) throws Exception {
+		public void onMessage(HubConnection c, Object message) {
+			if( message == IrcHubDecoder.SKIPPED ) {
+				return;
+			}
 			IrcMessage msg;
 			try {
-				msg = IrcMessage.parse(frame);
+				msg = IrcMessage.parse((ByteBuffer)message);
 			} catch (IrcFormatException e) {
 				// RFC 2812 section 3: a message that can't be parsed is ignored
 				return;
 			}
-			handle(c, msg);
+			try {
+				handle(c, msg);
+			} catch (IOException e) {
+				onError(c, e);
+			}
 		}
 
 		@Override
-		public void onIdle(INioConnection c) throws Exception {
+		public void onIdle(HubConnection c) {
 			// A quiet connection is normal in IRC: the server pings when it wants to know
 		}
 
 		@Override
-		public void onClose(INioConnection c) {
+		public void onClose(HubConnection c) {
 			String reason = errorText != null ? errorText : "Connection closed";
 			registration.completeExceptionally(new IOException(registered ? reason : "the connection closed before the server registered the client: "+reason));
 			registered = false;
@@ -574,7 +647,7 @@ public class IrcClient implements Closeable {
 		}
 	}
 
-	private void handle(INioConnection c, IrcMessage msg) throws IOException {
+	private void handle(HubConnection c, IrcMessage msg) throws IOException {
 		for (IrcListener l : listeners) {
 			l.onMessage(msg);
 		}
@@ -585,7 +658,7 @@ public class IrcClient implements Closeable {
 		Prefix from = msg.getPrefix();
 		switch (msg.getCommand().toUpperCase(java.util.Locale.ROOT)) {
 			case "PING":
-				c.write(IrcMessage.of("PONG", msg.getParamCount() > 0 ? msg.getParam(0) : "").toBytes());
+				put(c, IrcMessage.of("PONG", msg.getParamCount() > 0 ? msg.getParam(0) : ""));
 				break;
 			case "ERROR":
 				errorText = msg.getParamCount() > 0 ? msg.getLastParam() : "ERROR";
@@ -806,7 +879,7 @@ public class IrcClient implements Closeable {
 		}
 	}
 
-	private void numeric(INioConnection c, IrcMessage msg) throws IOException {
+	private void numeric(HubConnection c, IrcMessage msg) throws IOException {
 		int code = msg.getNumericCode();
 		switch (code) {
 			case 1:
@@ -898,7 +971,7 @@ public class IrcClient implements Closeable {
 	}
 
 	// 432 or 433 while registering: the next alternate, then the nickname with '_' added
-	private void nextNick(INioConnection c, IrcMessage msg) throws IOException {
+	private void nextNick(HubConnection c, IrcMessage msg) throws IOException {
 		String next = null;
 		synchronized (this) {
 			int tried = nickTries++;
@@ -915,7 +988,7 @@ public class IrcClient implements Closeable {
 			registration.completeExceptionally(new IOException(msg.getNumericCode() == 433 ? "nickname in use: "+currentNick : "erroneous nickname: "+currentNick));
 			c.close();
 		} else {
-			c.write(IrcMessage.of("NICK", next).toBytes());
+			put(c, IrcMessage.of("NICK", next));
 		}
 	}
 }

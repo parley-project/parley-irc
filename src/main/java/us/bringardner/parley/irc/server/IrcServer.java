@@ -34,6 +34,7 @@ import java.util.Locale;
 
 import javax.net.ssl.SSLContext;
 
+import us.bringardner.parley.irc.protocol.IrcHubDecoder;
 import us.bringardner.parley.core.hub.HubListener;
 import us.bringardner.parley.core.hub.HubTlsProfile;
 
@@ -49,8 +50,8 @@ import us.bringardner.parley.net.server.ParleyServer;
  * D6, D17, D45). Like any Parley server, several can run in one deployment, each on its own port
  * with its own settings; TLS is one of those settings. Built on parley-net's {@link ParleyServer}, so it
  * can listen on several ports, each secure or not: each connection the hub gives it gets a {@link ClientSession} and its
- * input is split into messages by {@link IrcMessage#newDecoder()}. The links it dials ({@link LinkDialer}) are still made
- * on parley-net's NioClient.
+ * input is split into messages by {@link IrcMessage#newDecoder()}. The links it dials ({@link LinkDialer}) are made
+ * on the hub.
  * <p>
  * All the server's storage is in its DataStore (the {@code dataStore} setting, or
  * {@link #setDataStore}): the IRC node's folder is the DataStore, with the node's

@@ -42,7 +42,6 @@ import us.bringardner.parley.irc.protocol.Masks;
 import us.bringardner.parley.irc.protocol.Numeric;
 import us.bringardner.parley.irc.protocol.Prefix;
 import us.bringardner.parley.net.server.LoginSession;
-import us.bringardner.parley.net.nio.INioHandler;
 
 /**
  * One client connection (decision D17): registration (PASS, NICK, USER, RFC 2812 section 3.1),

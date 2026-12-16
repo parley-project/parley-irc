@@ -23,6 +23,7 @@ import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.nio.ByteBuffer;
 
+import us.bringardner.parley.irc.protocol.IrcHubDecoder;
 import us.bringardner.parley.core.hub.HubConnection;
 import us.bringardner.parley.io.compress.Compression;
 import us.bringardner.parley.io.compress.StreamEncoder;

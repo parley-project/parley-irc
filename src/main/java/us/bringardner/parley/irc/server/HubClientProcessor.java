@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.concurrent.CompletableFuture;
 
+import us.bringardner.parley.irc.protocol.IrcHubDecoder;
 import us.bringardner.parley.core.hub.HubConnection;
 import us.bringardner.parley.core.hub.HubProcessor;
 import us.bringardner.parley.net.server.ParleySession;

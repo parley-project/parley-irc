@@ -15,7 +15,7 @@
  *
  *	@author Tony Bringardner
  */
-package us.bringardner.parley.irc.server;
+package us.bringardner.parley.irc.protocol;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
