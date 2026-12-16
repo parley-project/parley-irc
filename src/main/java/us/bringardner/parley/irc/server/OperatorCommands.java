@@ -34,7 +34,7 @@ import us.bringardner.parley.iam.permission.StandardPermissions;
 import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.irc.protocol.Numeric;
 import us.bringardner.parley.irc.protocol.Prefix;
-import us.bringardner.parley.net.nio.INioConnection;
+import us.bringardner.parley.net.server.LoginSession;
 
 /**
  * The operator commands of stage 1 step (c) for one client (decision D48): OPER and KILL (RFC 2812
@@ -90,7 +90,7 @@ class OperatorCommands {
 	 * needs {@link IrcNode#PERMISSION_LINK}).
 	 */
 	Login login(String name, String password, String permission, String command) {
-		INioConnection c = session.getConnection();
+		LoginSession c = session.getConnection().getLogin();
 		PasswordCredential credential = new PasswordCredential(name, password.toCharArray(), c.getRequester());
 		Login ret = Login.DENIED;
 		try {
@@ -127,7 +127,7 @@ class OperatorCommands {
 			return;
 		}
 		IrcUser u = me();
-		INioConnection c = session.getConnection();
+		LoginSession c = session.getConnection().getLogin();
 		Login login = adminLogin(msg.getParam(0), msg.getParam(1), "OPER");
 		if( login == Login.ALLOWED ) {
 			boolean changed = u.setMode('o');

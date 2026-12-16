@@ -36,7 +36,6 @@ import java.util.List;
 import java.util.Locale;
 
 import us.bringardner.parley.irc.protocol.IrcFormatException;
-import us.bringardner.parley.io.compress.Compression;
 import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.irc.protocol.IrcSyntax;
 import us.bringardner.parley.irc.protocol.Masks;
@@ -67,6 +66,13 @@ import us.bringardner.parley.net.nio.INioHandler;
  */
 public class ClientSession implements INioHandler {
 
+	/** What a connection's event does; it may throw, and the connection's error handling takes it from there */
+	@FunctionalInterface
+	interface Action {
+		void run() throws Exception;
+	}
+
+
 	/** Commands a client may send before it registers (RFC 2812 section 3.1) */
 	private static final List<String> BEFORE_REGISTRATION = java.util.Arrays.asList("PASS", "SERVER", "NICK", "USER", "SERVICE", "QUIT", "PING", "PONG");
 	/** The commands of later steps: before registering they get 451, after it 421 until they are built */
@@ -80,7 +86,7 @@ public class ClientSession implements INioHandler {
 
 	private final IrcServer server;
 	private volatile IrcNode node;
-	private volatile INioConnection connection;
+	private volatile IrcTransport connection;
 	private volatile String host = "unknown";
 	private volatile String nick;
 	private volatile IrcUser user;
@@ -139,8 +145,38 @@ public class ClientSession implements INioHandler {
 
 	// ------------------------------------------------------------------ connection events
 
+	// The Nio server's calls, for the links this server dials: the same events as the hub's, on a NioTransport
 	@Override
 	public void onConnect(INioConnection connection) throws Exception {
+		opened(new NioTransport(connection));
+	}
+
+	@Override
+	public void onMessage(INioConnection connection, ByteBuffer frame) throws Exception {
+		received(frame);
+	}
+
+	@Override
+	public void onIdle(INioConnection connection) throws Exception {
+		idle();
+	}
+
+	@Override
+	public void onDeadline(INioConnection connection) throws Exception {
+		deadline();
+	}
+
+	@Override
+	public void onError(INioConnection connection, Throwable error) {
+		failed(connection, error);
+	}
+
+	@Override
+	public void onClose(INioConnection connection) {
+		closed();
+	}
+
+	void opened(IrcTransport connection) throws Exception {
 		this.connection = connection;
 		this.node = server.getNode();
 		this.channels = new ChannelCommands(this, node);
@@ -184,8 +220,7 @@ public class ClientSession implements INioHandler {
 		return ret.startsWith(":") ? "0"+ret : ret;
 	}
 
-	@Override
-	public void onMessage(INioConnection connection, ByteBuffer frame) throws Exception {
+	void received(ByteBuffer frame) throws Exception {
 		if( closing ) {
 			return;
 		}
@@ -208,8 +243,7 @@ public class ClientSession implements INioHandler {
 	}
 
 	/** Quiet for the node's pingInterval: ask a registered client whether it is still there */
-	@Override
-	public void onIdle(INioConnection connection) throws Exception {
+	void idle() throws Exception {
 		node.reopCheck();
 		if( (user != null || link != null) && pingDue == 0 && !closing ) {
 			send(IrcMessage.of(node.getPrefix(), "PING", java.util.Collections.singletonList(node.getName())));
@@ -218,8 +252,7 @@ public class ClientSession implements INioHandler {
 		}
 	}
 
-	@Override
-	public void onDeadline(INioConnection connection) throws Exception {
+	void deadline() throws Exception {
 		if( closing ) {
 			return;
 		}
@@ -237,13 +270,11 @@ public class ClientSession implements INioHandler {
 		updateDeadline();
 	}
 
-	@Override
-	public void onError(INioConnection connection, Throwable error) {
+	void failed(Object connection, Throwable error) {
 		server.logDebug(() -> "Error on "+connection+": "+error);
 	}
 
-	@Override
-	public void onClose(INioConnection connection) {
+	void closed() {
 		IrcNode n = node;
 		if( n == null ) {
 			return;
@@ -513,7 +544,7 @@ public class ClientSession implements INioHandler {
 			} else {
 				numeric(Numeric.ERR_NOSERVICEHOST, "No service host");
 			}
-			if( connection.isTooManyLoginFailures() ) {
+			if( connection.getLogin().isTooManyLoginFailures() ) {
 				closeLink("Too many failed SERVICE attempts");
 			}
 			return;
@@ -621,7 +652,7 @@ public class ClientSession implements INioHandler {
 		}
 		if( !server.checkPassword(password) ) {
 			// The framework counts it, delays the reply and bans an address that keeps failing
-			connection.refuseLogin("wrong connection password");
+			connection.getLogin().refuseLogin("wrong connection password");
 			numeric(Numeric.ERR_PASSWDMISMATCH, "Password incorrect");
 			closeLink("Bad password");
 			return;
@@ -863,7 +894,7 @@ public class ClientSession implements INioHandler {
 	 * dropped. May be called from any thread.
 	 */
 	public void send(IrcMessage msg) {
-		INioConnection c = connection;
+		IrcTransport c = connection;
 		if( c == null || closing ) {
 			return;
 		}
@@ -896,13 +927,12 @@ public class ClientSession implements INioHandler {
 		if( l != null ) {
 			// RFC 2813 section 4.1.6: the peer is told which server is cut off, before the ERROR
 			l.closing(reason);
+			// before the ERROR, so the peer that has read it finds the link already gone (cut sends nothing to this link)
+			l.cut(reason);
 		}
 		send(IrcMessage.of(null, "ERROR", java.util.Collections.singletonList("Closing Link: "+host+" ("+reason+")")));
 		closing = true;
 		quitReason = reason;
-		if( l != null ) {
-			l.cut(reason);
-		}
 		IrcUser u = user;
 		if( u != null ) {
 			ChannelCommands.quit(u, reason);
@@ -928,9 +958,9 @@ public class ClientSession implements INioHandler {
 	 * isn't is the SERVER of the server that answers (decision D96). The connection does the work (decision D101).
 	 */
 	void startCompression() {
-		INioConnection c = connection;
+		IrcTransport c = connection;
 		try {
-			c.startCompression(Compression.DEFLATE);
+			c.startCompression();
 		} catch (IOException | RuntimeException e) {
 			server.logInfo("The link can't be compressed: "+e);
 			closeLink("Link can't be compressed");
@@ -939,8 +969,8 @@ public class ClientSession implements INioHandler {
 
 	/** @return true if the link is compressed */
 	boolean isCompressed() {
-		INioConnection c = connection;
-		return c != null && c.getCompression() != null;
+		IrcTransport c = connection;
+		return c != null && c.isCompressed();
 	}
 
 	/** @return what this connection is as a link to another server, or null if it isn't one */
@@ -962,7 +992,7 @@ public class ClientSession implements INioHandler {
 		return host;
 	}
 
-	public INioConnection getConnection() {
+	IrcTransport getConnection() {
 		return connection;
 	}
 }

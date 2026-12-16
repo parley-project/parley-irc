@@ -36,14 +36,15 @@ import us.bringardner.parley.files.credentials.CredentialRequest;
 import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.files.credentials.Credentials;
 import us.bringardner.parley.irc.protocol.IrcMessage;
-import us.bringardner.parley.net.nio.NioServer;
+import us.bringardner.parley.net.server.ParleyServer;
 
 /**
  * An IRC server: a Parley server on one port, serving the clients of an {@link IrcNode} (decisions
  * D6, D17, D45). Like any Parley server, several can run in one deployment, each on its own port
- * with its own settings; TLS is one of those settings. Built on parley-net's {@link NioServer}: each
- * connection gets a {@link ClientSession} and its input is split into messages by
- * {@link IrcMessage#newDecoder()}.
+ * with its own settings; TLS is one of those settings. Built on parley-net's {@link ParleyServer}, so it
+ * can listen on several ports, each secure or not: each connection the hub gives it gets a {@link ClientSession} and its
+ * input is split into messages by {@link IrcMessage#newDecoder()}. The links it dials ({@link LinkDialer}) are still made
+ * on parley-net's NioClient.
  * <p>
  * All the server's storage is in its DataStore (the {@code dataStore} setting, or
  * {@link #setDataStore}): the IRC node's folder is the DataStore, with the node's
@@ -74,7 +75,7 @@ import us.bringardner.parley.net.nio.NioServer;
  *
  * @author Tony Bringardner
  */
-public class IrcServer extends NioServer {
+public class IrcServer extends ParleyServer {
 
 	/** The default prefix of the settings (parley.irc.port ...) */
 	public static final String PROPERTY_PREFIX = "parley.irc";
@@ -117,8 +118,19 @@ public class IrcServer extends NioServer {
 		setName(prefix);
 		// not setPort: the port setting is read when the server starts, after its settings file
 		setDefaultPort(defaultPort);
-		setHandlerFactory(() -> new ClientSession(this));
-		setDecoderFactory(IrcMessage::newDecoder);
+		setProcessorFactory((connection, session) -> {
+			connection.setDecoder(new IrcHubDecoder());
+			return new HubClientProcessor(new ClientSession(this), connection, session);
+		});
+	}
+
+	/**
+	 * A quiet connection is not ended: the server pings it after the node's pingInterval and ends it when the PONG doesn't come
+	 * (see {@link HubClientProcessor}). The framework's maxIdleTime ends a connection at once, so it is off unless it is set.
+	 */
+	@Override
+	protected long getDefaultMaxIdleTime() {
+		return 0;
 	}
 
 	/** IRC clients register instead of logging in (decision D22) */
@@ -177,7 +189,6 @@ public class IrcServer extends NioServer {
 		}
 		linkCompression = Boolean.parseBoolean(getProperty(propertyName(PROPERTY_LINK_COMPRESSION), "false").trim());
 		password = readPassword();
-		setMaxIdleTime(n.getPingInterval());
 		LinkDialer old = dialer;
 		if( old != null ) {
 			old.close();
