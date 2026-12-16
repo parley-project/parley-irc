@@ -29,14 +29,21 @@ import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.net.ssl.SSLContext;
 
 import us.bringardner.parley.irc.protocol.IrcHubDecoder;
 import us.bringardner.parley.core.hub.HubListener;
 import us.bringardner.parley.core.hub.HubTlsProfile;
+import us.bringardner.parley.core.setting.SettingDescriptor;
+import us.bringardner.parley.core.setting.SettingProblem;
+import us.bringardner.parley.core.setting.SettingType;
 
 import us.bringardner.parley.files.credentials.CredentialRef;
 import us.bringardner.parley.files.credentials.CredentialRequest;
@@ -110,6 +117,8 @@ public class IrcServer extends ParleyServer {
 	private volatile byte[] password;
 	private volatile boolean isupport = true;
 	private volatile boolean linkCompression;
+	/** settings an application gave (settingDescriptors), which win over the properties */
+	private final Map<String, String> applied = new ConcurrentHashMap<String, String>();
 
 	/** A server with the {@value #PROPERTY_PREFIX} settings */
 	public IrcServer() {
@@ -211,7 +220,7 @@ public class IrcServer extends ParleyServer {
 			n = IrcNode.open(store, this::resolveInDataStore);
 			node = n;
 		}
-		String mode = getProperty(propertyName(PROPERTY_NUMERIC_005), NUMERIC_005_ISUPPORT).trim().toLowerCase(Locale.ROOT);
+		String mode = setting(PROPERTY_NUMERIC_005, NUMERIC_005_ISUPPORT).trim().toLowerCase(Locale.ROOT);
 		if( mode.equals(NUMERIC_005_ISUPPORT) ) {
 			isupport = true;
 		} else if( mode.equals(NUMERIC_005_BOUNCE) ) {
@@ -219,7 +228,7 @@ public class IrcServer extends ParleyServer {
 		} else {
 			throw new IOException(propertyName(PROPERTY_NUMERIC_005)+" is "+mode+": it must be "+NUMERIC_005_ISUPPORT+" or "+NUMERIC_005_BOUNCE);
 		}
-		linkCompression = Boolean.parseBoolean(getProperty(propertyName(PROPERTY_LINK_COMPRESSION), "false").trim());
+		linkCompression = Boolean.parseBoolean(setting(PROPERTY_LINK_COMPRESSION, "false").trim());
 		password = readPassword();
 		LinkDialer old = dialer;
 		if( old != null ) {
@@ -231,7 +240,7 @@ public class IrcServer extends ParleyServer {
 	}
 
 	private byte[] readPassword() throws IOException {
-		String value = getProperty(propertyName(PROPERTY_PASSWORD));
+		String value = setting(PROPERTY_PASSWORD, null);
 		if( value == null || value.isEmpty() ) {
 			return null;
 		}
@@ -312,6 +321,99 @@ public class IrcServer extends ParleyServer {
 
 	OperatorHook getRestartHook() {
 		return restartHook;
+	}
+
+	/**
+	 * @param key a setting of this class (without the prefix)
+	 * @param defaultValue what it is when neither an application nor the properties give it
+	 * @return the value an application gave it, else the property, else the default; empty counts as not given
+	 */
+	String setting(String key, String defaultValue) {
+		String ret = applied.containsKey(key) ? applied.get(key) : getProperty(propertyName(key));
+		return ret == null || ret.trim().isEmpty() ? defaultValue : ret;
+	}
+
+	private void apply(String key, String value) {
+		if( value == null || value.trim().isEmpty() ) {
+			applied.put(key, "");
+		} else {
+			applied.put(key, value.trim());
+		}
+	}
+
+	@Override
+	public List<SettingDescriptor> getSettingDescriptors() {
+		List<SettingDescriptor> ret = super.getSettingDescriptors();
+		ret.add(SettingDescriptor.builder(PROPERTY_PASSWORD, SettingType.SECRET)
+				.label("Connection password")
+				.description("Where the password a client must send with PASS is kept: a reference such as @keychain:..., @file:... or @env:..., never the password itself. "
+						+"Empty: PASS is accepted and ignored.")
+				.setter(value -> apply(PROPERTY_PASSWORD, value))
+				.getter(() -> setting(PROPERTY_PASSWORD, ""))
+				.build());
+		ret.add(SettingDescriptor.builder(PROPERTY_NUMERIC_005, SettingType.CHOICE)
+				.label("Reply number 005")
+				.description("What 005 means: isupport sends the server's features (RPL_ISUPPORT) after a client registers; bounce keeps 005 for RFC 2812's RPL_BOUNCE.")
+				.defaultValue(NUMERIC_005_ISUPPORT)
+				.allowed(NUMERIC_005_ISUPPORT, NUMERIC_005_BOUNCE)
+				.advanced(true)
+				.setter(value -> apply(PROPERTY_NUMERIC_005, value))
+				.getter(() -> setting(PROPERTY_NUMERIC_005, NUMERIC_005_ISUPPORT))
+				.build());
+		ret.add(SettingDescriptor.builder(PROPERTY_LINKS, SettingType.LIST)
+				.label("Servers to link to")
+				.description("The names of the IRC servers this one may dial, separated by commas. Each one needs its own link.<name>.host setting.")
+				.setter(value -> apply(PROPERTY_LINKS, value))
+				.getter(() -> setting(PROPERTY_LINKS, ""))
+				.build());
+		ret.add(SettingDescriptor.builder(PROPERTY_LINK_RETRY, SettingType.WHOLE_NUMBER)
+				.label("Dial again after")
+				.description("Seconds before an automatic dial to another server is tried again after it failed. Each failure in a row doubles the wait, up to the longest wait.")
+				.defaultValue("30")
+				.min(1)
+				.advanced(true)
+				.setter(value -> apply(PROPERTY_LINK_RETRY, value))
+				.getter(() -> setting(PROPERTY_LINK_RETRY, "30"))
+				.build());
+		ret.add(SettingDescriptor.builder(PROPERTY_LINK_RETRY_MAX, SettingType.WHOLE_NUMBER)
+				.label("Longest wait to dial again")
+				.description("Seconds, the most the wait between automatic dials grows to after failures in a row.")
+				.defaultValue(String.valueOf(LinkDialer.DEFAULT_RETRY_MAX))
+				.min(1)
+				.advanced(true)
+				.setter(value -> apply(PROPERTY_LINK_RETRY_MAX, value))
+				.getter(() -> setting(PROPERTY_LINK_RETRY_MAX, String.valueOf(LinkDialer.DEFAULT_RETRY_MAX)))
+				.build());
+		ret.add(SettingDescriptor.builder(PROPERTY_LINK_COMPRESSION, SettingType.TRUE_FALSE)
+				.label("Compress links")
+				.description("Compress the links to and from this server when the other server wants it too (RFC 2813 section 5.3.1.1).")
+				.defaultValue("false")
+				.advanced(true)
+				.setter(value -> apply(PROPERTY_LINK_COMPRESSION, value))
+				.getter(() -> setting(PROPERTY_LINK_COMPRESSION, "false"))
+				.build());
+		return ret;
+	}
+
+	/** also what only this server can say is wrong: a password that is not a reference, a link that is not a server name */
+	@Override
+	public List<SettingProblem> validateSettings(Map<String, String> values) {
+		List<SettingProblem> ret = new ArrayList<SettingProblem>(super.validateSettings(values));
+		String password = values.get(propertyName(PROPERTY_PASSWORD));
+		if( password != null && !password.trim().isEmpty() && !CredentialRef.isReference(password.trim()) ) {
+			ret.add(new SettingProblem(propertyName(PROPERTY_PASSWORD),
+					"must name where the password is kept (@keychain:..., @file:..., @env:...), not hold it"));
+		}
+		String links = values.get(propertyName(PROPERTY_LINKS));
+		if( links != null ) {
+			for (String name : links.split(",")) {
+				name = name.trim();
+				if( !name.isEmpty() && !us.bringardner.parley.irc.protocol.IrcSyntax.isServerName(name) ) {
+					ret.add(new SettingProblem(propertyName(PROPERTY_LINKS), name+" is not a server name"));
+				}
+			}
+		}
+		return ret;
 	}
 
 	/** @return true if 005 is RPL_ISUPPORT, false if it is RPL_BOUNCE */

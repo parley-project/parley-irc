@@ -121,7 +121,7 @@ final class LinkDialer implements Closeable {
 		// the first failure waits linkRetry, each failure in a row doubles it, up to linkRetryMax; a link that comes up ends it
 		long retryMax = Math.max(retry, seconds(IrcServer.PROPERTY_LINK_RETRY_MAX, DEFAULT_RETRY_MAX))*1000;
 		UpstreamHealth.SimplePolicy policy = new UpstreamHealth.SimplePolicy().setMaxTries(0).setMinHoldOff(retryMillis).setMaxHoldOff(retryMax);
-		String list = server.getProperty(server.propertyName(IrcServer.PROPERTY_LINKS));
+		String list = server.setting(IrcServer.PROPERTY_LINKS, null);
 		boolean auto = false;
 		if( list != null ) {
 			for (String name : list.split(",")) {
@@ -166,7 +166,7 @@ final class LinkDialer implements Closeable {
 
 	/** A setting that is a number of seconds */
 	private long seconds(String property, long defaultValue) throws IOException {
-		String r = server.getProperty(server.propertyName(property));
+		String r = server.setting(property, null);
 		if( r == null || r.trim().isEmpty() ) {
 			return defaultValue;
 		}

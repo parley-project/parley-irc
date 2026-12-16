@@ -2,6 +2,10 @@
 
 ## parley-irc 2.0.0 (unreleased)
 
+### Added (2026-12-16: IrcServer describes its settings)
+
+- `IrcServer.getSettingDescriptors()` describes `password` (a reference to where the PASS password is kept), `numeric005`, `links`, `linkRetry`, `linkRetryMax` and `linkCompression` with the settings every Parley server has, so an application that asks a server for its settings (parley-server-admin) shows them, with a label, a description, a default and the allowed values. The server checks them: a password that is not a reference, a link name that is not a server name, a number that is not one. A value an application gives (`applySettings`) wins over the properties; the properties still work as before. The `link.<name>.*` settings of each link are not described yet.
+
 ### Changed
 
 - **Links to ngIRCd** (decision D116, found by `NgircdInteropTest` against ngircd 26.1): a registering `SERVER` is accepted as
