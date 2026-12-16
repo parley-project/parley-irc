@@ -25,7 +25,7 @@ import us.bringardner.parley.net.server.LoginSession;
 
 /**
  * What a {@link ClientSession} needs from its connection, so one session class serves both the connections the hub gives
- * the server ({@link HubTransport}) and the links the server dials on parley-net's NioClient ({@link NioTransport}).
+ * the server ({@link HubTransport}) and the links it dials (a {@link HubTransport} too, without a login).
  * Times are milliseconds from now.
  */
 interface IrcTransport {
@@ -53,6 +53,6 @@ interface IrcTransport {
 
 	void clearDeadline();
 
-	/** @return the connection's login state: OPER and SERVICE log in on it, a wrong PASS is refused on it */
+	/** @return the connection's login state: OPER and SERVICE log in on it, a wrong PASS is refused on it; null for a connection this server dialed */
 	LoginSession getLogin();
 }

@@ -35,6 +35,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -42,9 +43,9 @@ import java.util.concurrent.TimeUnit;
 import us.bringardner.parley.files.credentials.CredentialRef;
 import us.bringardner.parley.files.credentials.CredentialRequest;
 import us.bringardner.parley.files.credentials.Credentials;
-import us.bringardner.parley.irc.protocol.IrcMessage;
+import us.bringardner.parley.core.hub.Hub;
+import us.bringardner.parley.core.hub.HubConnectSettings;
 import us.bringardner.parley.net.client.UpstreamHealth;
-import us.bringardner.parley.net.nio.NioClient;
 
 /**
  * The links this server dials (decision D76, RFC 2813 section 5.3, RFC 2812 section 3.4.7). The servers it
@@ -61,9 +62,9 @@ import us.bringardner.parley.net.nio.NioClient;
  * <li>{@code <prefix>.linkRetryMax}: the longest wait (default 600 seconds): each failure in a row doubles the wait, from
  * linkRetry up to this, and a link that comes up ends it (decision D105; parley-net's {@link UpstreamHealth})</li>
  * </ul>
- * The connections are made on parley-net's {@link NioClient} (one for each server, as TLS is a setting of the client) and
- * are served by a {@link ClientSession} that sends PASS and SERVER first. The only thread is the one that
- * retries automatic dials, and it exists only when a server has autoConnect.
+ * The connections are made on the server's hub and are served by a {@link ClientSession} that sends PASS and SERVER first.
+ * A dial waits for the network on a thread of its own; the thread that retries automatic dials exists only when a server
+ * has autoConnect.
  *
  * @author Tony Bringardner
  */
@@ -96,7 +97,12 @@ final class LinkDialer implements Closeable {
 
 	private final IrcServer server;
 	private final Map<String, Target> targets = new LinkedHashMap<String, Target>();
-	private final Map<String, NioClient> clients = new LinkedHashMap<String, NioClient>();
+	// Connecting can wait for the network, so it is done off the caller's thread; a thread for each dial that is going on
+	private final ExecutorService dials = Executors.newCachedThreadPool(r -> {
+		Thread t = new Thread(r, "irc-dial");
+		t.setDaemon(true);
+		return t;
+	});
 	private final Set<String> dialing = new HashSet<String>();
 	private final long retryMillis;
 	private final ScheduledExecutorService timer;
@@ -240,18 +246,6 @@ final class LinkDialer implements Closeable {
 		return Math.max(0, t.health.getInactiveUntil()-System.currentTimeMillis());
 	}
 
-	private synchronized NioClient clientFor(Target t) {
-		String key = t.name.toLowerCase(Locale.ROOT);
-		NioClient c = clients.get(key);
-		if( c == null ) {
-			c = new NioClient("irc-link-"+t.name);
-			c.setDecoderFactory(IrcMessage::newDecoder);
-			c.setSecure(t.secure);
-			clients.put(key, c);
-		}
-		return c;
-	}
-
 	private String password(Target t) throws IOException {
 		if( t.passwordRef == null ) {
 			return "";
@@ -288,24 +282,37 @@ final class LinkDialer implements Closeable {
 				throw new IOException("Already connecting to "+t.name);
 			}
 		}
+		Hub hub = server.getHub();
 		CompletableFuture<Void> ret = new CompletableFuture<Void>();
-		try {
-			String password = password(t);
-			clientFor(t).connect(t.host, t.port, new ClientSession(server, t, password)).whenComplete((c, e) -> {
-				synchronized (dialing) {
-					dialing.remove(t.name.toLowerCase(Locale.ROOT));
-				}
-				if( e != null ) {
-					ret.completeExceptionally(e);
-					failed(t);
-				} else {
-					ret.complete(null);
-				}
-			});
-		} catch (IOException | RuntimeException e) {
+		// however the dial ends, it is over
+		ret.whenComplete((v, e) -> {
 			synchronized (dialing) {
 				dialing.remove(t.name.toLowerCase(Locale.ROOT));
 			}
+		});
+		try {
+			if( hub == null ) {
+				throw new IOException("The server is not running");
+			}
+			String password = password(t);
+			HubConnectSettings settings = new HubConnectSettings(t.host, t.port).secure(t.secure)
+					.factory(connection -> {
+						IrcHubDecoder decoder = new IrcHubDecoder();
+						connection.setDecoder(decoder);
+						return new HubClientProcessor(new ClientSession(server, t, password), connection, decoder, ret, t.secure);
+					});
+			dials.execute(() -> {
+				try {
+					hub.connect(settings);
+				} catch (IOException | RuntimeException e) {
+					// the connection was never made: no session to say so
+					if( ret.completeExceptionally(e) ) {
+						failed(t);
+					}
+				}
+			});
+		} catch (IOException | RuntimeException e) {
+			ret.completeExceptionally(e);
 			throw e;
 		}
 		return ret;
@@ -317,13 +324,6 @@ final class LinkDialer implements Closeable {
 		if( timer != null ) {
 			timer.shutdownNow();
 		}
-		List<NioClient> all;
-		synchronized (this) {
-			all = new ArrayList<NioClient>(clients.values());
-			clients.clear();
-		}
-		for (NioClient c : all) {
-			c.close();
-		}
+		dials.shutdownNow();
 	}
 }

@@ -27,9 +27,15 @@ package us.bringardner.parley.irc.server;
 import java.io.IOException;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Locale;
+
+import javax.net.ssl.SSLContext;
+
+import us.bringardner.parley.core.hub.HubListener;
+import us.bringardner.parley.core.hub.HubTlsProfile;
 
 import us.bringardner.parley.files.credentials.CredentialRef;
 import us.bringardner.parley.files.credentials.CredentialRequest;
@@ -119,9 +125,34 @@ public class IrcServer extends ParleyServer {
 		// not setPort: the port setting is read when the server starts, after its settings file
 		setDefaultPort(defaultPort);
 		setProcessorFactory((connection, session) -> {
-			connection.setDecoder(new IrcHubDecoder());
-			return new HubClientProcessor(new ClientSession(this), connection, session);
+			IrcHubDecoder decoder = new IrcHubDecoder();
+			connection.setDecoder(decoder);
+			return new HubClientProcessor(new ClientSession(this), connection, session, decoder);
 		});
+	}
+
+	/**
+	 * A link this server dials over TLS needs no key store of its own: with none, the connection gets a profile that trusts
+	 * what the server's trust managers do (the framework gives none without a key store, as it can't offer TLS then).
+	 */
+	@Override
+	public HubTlsProfile getTlsProfile(HubListener listener) {
+		HubTlsProfile ret = super.getTlsProfile(listener);
+		if( ret != null || listener != null ) {
+			return ret;
+		}
+		return new HubTlsProfile() {
+			@Override
+			public SSLContext getSslContext() {
+				try {
+					SSLContext c = SSLContext.getInstance(getProtocol());
+					c.init(null, getTrustManagers(), getSecureRandom());
+					return c;
+				} catch (GeneralSecurityException e) {
+					throw new IllegalStateException("TLS can't be used: "+e.getMessage(), e);
+				}
+			}
+		};
 	}
 
 	/**

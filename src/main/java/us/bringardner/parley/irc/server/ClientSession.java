@@ -41,7 +41,7 @@ import us.bringardner.parley.irc.protocol.IrcSyntax;
 import us.bringardner.parley.irc.protocol.Masks;
 import us.bringardner.parley.irc.protocol.Numeric;
 import us.bringardner.parley.irc.protocol.Prefix;
-import us.bringardner.parley.net.nio.INioConnection;
+import us.bringardner.parley.net.server.LoginSession;
 import us.bringardner.parley.net.nio.INioHandler;
 
 /**
@@ -64,7 +64,7 @@ import us.bringardner.parley.net.nio.INioHandler;
  *
  * @author Tony Bringardner
  */
-public class ClientSession implements INioHandler {
+public class ClientSession {
 
 	/** What a connection's event does; it may throw, and the connection's error handling takes it from there */
 	@FunctionalInterface
@@ -144,37 +144,6 @@ public class ClientSession implements INioHandler {
 	}
 
 	// ------------------------------------------------------------------ connection events
-
-	// The Nio server's calls, for the links this server dials: the same events as the hub's, on a NioTransport
-	@Override
-	public void onConnect(INioConnection connection) throws Exception {
-		opened(new NioTransport(connection));
-	}
-
-	@Override
-	public void onMessage(INioConnection connection, ByteBuffer frame) throws Exception {
-		received(frame);
-	}
-
-	@Override
-	public void onIdle(INioConnection connection) throws Exception {
-		idle();
-	}
-
-	@Override
-	public void onDeadline(INioConnection connection) throws Exception {
-		deadline();
-	}
-
-	@Override
-	public void onError(INioConnection connection, Throwable error) {
-		failed(connection, error);
-	}
-
-	@Override
-	public void onClose(INioConnection connection) {
-		closed();
-	}
 
 	void opened(IrcTransport connection) throws Exception {
 		this.connection = connection;
@@ -495,12 +464,14 @@ public class ClientSession implements INioHandler {
 		}
 		ServerLink l = new ServerLink(this, node);
 		boolean compress = server.isLinkCompression() && peerOptions.contains(ServerLink.OPTION_Z);
+		// set before the node can show this link to the sessions of other links (register adds the server to it), which use getLink()
+		link = l;
 		String refused = l.register(name, hops, token, info, given, outgoing == null, compress);
 		if( refused != null ) {
+			link = null;
 			closeLink(refused);
 			return;
 		}
-		link = l;
 		// a server isn't held back by flood control (that is for users)
 		connection.setInputThrottle(0, 0);
 		registrationDue = 0;
@@ -544,7 +515,8 @@ public class ClientSession implements INioHandler {
 			} else {
 				numeric(Numeric.ERR_NOSERVICEHOST, "No service host");
 			}
-			if( connection.getLogin().isTooManyLoginFailures() ) {
+			LoginSession registry = connection.getLogin();
+			if( registry != null && registry.isTooManyLoginFailures() ) {
 				closeLink("Too many failed SERVICE attempts");
 			}
 			return;
@@ -652,7 +624,10 @@ public class ClientSession implements INioHandler {
 		}
 		if( !server.checkPassword(password) ) {
 			// The framework counts it, delays the reply and bans an address that keeps failing
-			connection.getLogin().refuseLogin("wrong connection password");
+			LoginSession login = connection.getLogin();
+			if( login != null ) {
+				login.refuseLogin("wrong connection password");
+			}
 			numeric(Numeric.ERR_PASSWDMISMATCH, "Password incorrect");
 			closeLink("Bad password");
 			return;

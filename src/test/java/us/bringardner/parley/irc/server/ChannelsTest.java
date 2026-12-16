@@ -201,7 +201,7 @@ class ChannelsTest extends ServerTestBase {
 
 		alice.send("PART #p");
 		alice.readCommand("PART");
-		assertNull(s.getNode().findChannel("#p"));
+		assertTrue(settled(() -> s.getNode().findChannel("#p") == null));
 		assertEquals(0, s.getNode().getChannelCount());
 		// made again by the next JOIN, with a new operator
 		assertEquals("@bob", names(join(bob, "#p")));
@@ -216,8 +216,8 @@ class ChannelsTest extends ServerTestBase {
 		alice.send("JOIN 0");
 		alice.readCommand("PART");
 		alice.readCommand("PART");
-		assertEquals(0, s.getNode().getChannelCount());
-		assertTrue(s.getNode().findUser("alice").getChannels().isEmpty());
+		assertTrue(settled(() -> s.getNode().getChannelCount() == 0));
+		assertTrue(settled(() -> s.getNode().findUser("alice").getChannels().isEmpty()));
 	}
 
 	@Test
@@ -233,7 +233,7 @@ class ChannelsTest extends ServerTestBase {
 		join(c, "#a");
 		join(c, "#b");
 		assertTrue(has(join(c, "#c"), "405"));
-		assertNull(s.getNode().findChannel("#c"));
+		assertTrue(settled(() -> s.getNode().findChannel("#c") == null));
 	}
 
 	@Test

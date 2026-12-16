@@ -17,7 +17,9 @@
  */
 package us.bringardner.parley.irc.server;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.concurrent.CompletableFuture;
 
 import us.bringardner.parley.core.hub.HubConnection;
 import us.bringardner.parley.core.hub.HubProcessor;
@@ -31,12 +33,36 @@ final class HubClientProcessor implements HubProcessor {
 
 	private final ClientSession session;
 	private final HubTransport transport;
-	// the message the throttle made wait; touched only by the hub's events, which never overlap
-	private ByteBuffer held;
+	private final IrcHubDecoder decoder;
+	// the messages not handled yet, the first being the one the throttle made wait; touched only by the hub's events, which never overlap
+	private final java.util.ArrayDeque<ByteBuffer> waiting = new java.util.ArrayDeque<ByteBuffer>();
 
-	HubClientProcessor(ClientSession session, HubConnection connection, ParleySession login) {
+	// For a connection this server dialed: what the dial reports, and whether it is told when the other side first speaks
+	// (a TLS handshake has then gone through) instead of when the connection is made
+	private final CompletableFuture<Void> dialed;
+	private final boolean awaitFirstMessage;
+
+	/** The processor of a client or link that came in on a listener */
+	HubClientProcessor(ClientSession session, HubConnection connection, ParleySession login, IrcHubDecoder decoder) {
 		this.session = session;
-		this.transport = new HubTransport(connection, login);
+		this.decoder = decoder;
+		this.transport = new HubTransport(connection, login, decoder);
+		this.dialed = null;
+		this.awaitFirstMessage = false;
+	}
+
+	/**
+	 * The processor of a link this server dialed
+	 *
+	 * @param dialed completed when the other server is there (when it first speaks if the link is secure, as then it has passed
+	 * the TLS handshake), or when the connection ends before that, with why
+	 */
+	HubClientProcessor(ClientSession session, HubConnection connection, IrcHubDecoder decoder, CompletableFuture<Void> dialed, boolean secure) {
+		this.session = session;
+		this.decoder = decoder;
+		this.transport = new HubTransport(connection, null, decoder);
+		this.dialed = dialed;
+		this.awaitFirstMessage = secure;
 	}
 
 	@Override
@@ -44,6 +70,9 @@ final class HubClientProcessor implements HubProcessor {
 		run(connection, () -> {
 			session.opened(transport);
 			transport.setIdleCheck(System.currentTimeMillis()+session.getNode().getPingInterval());
+			if( dialed != null && !awaitFirstMessage ) {
+				dialed.complete(null);
+			}
 		});
 	}
 
@@ -52,17 +81,34 @@ final class HubClientProcessor implements HubProcessor {
 		if( message == IrcHubDecoder.SKIPPED ) {
 			return;
 		}
-		handle(connection, (ByteBuffer)message);
+		if( dialed != null ) {
+			dialed.complete(null);
+		}
+		waiting.add((ByteBuffer)message);
+		pump(connection);
 	}
 
-	private void handle(HubConnection connection, ByteBuffer frame) {
-		long wait = transport.admit(System.currentTimeMillis());
-		if( wait > 0 ) {
-			held = frame;
-			transport.hold(wait);
-			return;
+	// Handle the waiting messages while the throttle lets them go; when none is left, take what the inflater still has
+	private void pump(HubConnection connection) {
+		for (;;) {
+			ByteBuffer frame = waiting.peek();
+			if( frame == null ) {
+				frame = decoder.drain();
+				if( frame == null ) {
+					return;
+				}
+				waiting.add(frame);
+				continue;
+			}
+			long wait = transport.admit(System.currentTimeMillis());
+			if( wait > 0 ) {
+				transport.hold(wait);
+				return;
+			}
+			waiting.poll();
+			ByteBuffer line = frame;
+			run(connection, () -> session.received(line));
 		}
-		run(connection, () -> session.received(frame));
 	}
 
 	@Override
@@ -74,11 +120,7 @@ final class HubClientProcessor implements HubProcessor {
 	public void onDeadline(HubConnection connection) {
 		long now = System.currentTimeMillis();
 		if( transport.isHoldOver(now) ) {
-			ByteBuffer frame = held;
-			held = null;
-			if( frame != null ) {
-				handle(connection, frame);
-			}
+			pump(connection);
 		}
 		if( transport.isSessionDue(now) ) {
 			run(connection, session::deadline);
@@ -106,13 +148,20 @@ final class HubClientProcessor implements HubProcessor {
 	@Override
 	public void onError(HubConnection connection, Throwable error) {
 		session.failed(connection, error);
+		if( dialed != null ) {
+			dialed.completeExceptionally(error);
+		}
 		// the hub leaves a connection open after an error; the Nio server closed it
 		connection.close();
 	}
 
 	@Override
 	public void onClose(HubConnection connection) {
-		held = null;
+		waiting.clear();
+		transport.closeCompression();
+		if( dialed != null ) {
+			dialed.completeExceptionally(new IOException("The connection ended before the server answered"));
+		}
 		session.closed();
 	}
 

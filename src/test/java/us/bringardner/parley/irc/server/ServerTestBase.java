@@ -161,6 +161,23 @@ abstract class ServerTestBase {
 		return c;
 	}
 
+	/**
+	 * Wait (up to 2 seconds) for the server's state to be what a reply says it is: the server sends a reply as it makes its
+	 * change, so a test that has read the reply can be ahead of the change.
+	 */
+	protected static boolean settled(java.util.function.BooleanSupplier condition) {
+		long end = System.currentTimeMillis()+2000;
+		while( !condition.getAsBoolean() && System.currentTimeMillis() < end ) {
+			try {
+				Thread.sleep(5);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				break;
+			}
+		}
+		return condition.getAsBoolean();
+	}
+
 	@AfterEach
 	void stopAll() {
 		for (TestClient c : clients) {

@@ -91,6 +91,10 @@ class OperatorCommands {
 	 */
 	Login login(String name, String password, String permission, String command) {
 		LoginSession c = session.getConnection().getLogin();
+		if( c == null ) {
+			// a connection this server dialed has no login: nobody logs in on it
+			return Login.DENIED;
+		}
 		PasswordCredential credential = new PasswordCredential(name, password.toCharArray(), c.getRequester());
 		Login ret = Login.DENIED;
 		try {
@@ -140,7 +144,7 @@ class OperatorCommands {
 		} else {
 			numeric(Numeric.ERR_NOOPERHOST, "No O-lines for your host");
 		}
-		if( c.isTooManyLoginFailures() ) {
+		if( c != null && c.isTooManyLoginFailures() ) {
 			session.closeLink("Too many failed OPER attempts");
 		}
 	}

@@ -24,6 +24,8 @@ import java.nio.ByteBuffer;
 import us.bringardner.parley.core.hub.HubDecoder;
 import us.bringardner.parley.core.hub.HubFrame;
 import us.bringardner.parley.irc.protocol.IrcMessage;
+import us.bringardner.parley.io.compress.Compression;
+import us.bringardner.parley.net.nio.InflatingDecoder;
 import us.bringardner.parley.net.nio.LineFrameDecoder;
 
 /**
@@ -37,11 +39,61 @@ final class IrcHubDecoder implements HubDecoder {
 	static final Object SKIPPED = new Object();
 
 	private final LineFrameDecoder lines = IrcMessage.newDecoder();
+	// Once the link is compressed (RFC 2813 section 5.3.1.1) what arrives is inflated first; the hub knows nothing of that
+	private InflatingDecoder inflating;
+
+	/**
+	 * From the next bytes the hub gives, what arrives is compressed (DEFLATE): called when the session decides the link is
+	 * compressed, after the last message that isn't, so the hub hasn't been asked for the bytes after it yet.
+	 */
+	void startCompression() {
+		inflating = new InflatingDecoder(IrcMessage.newDecoder(), Compression.DEFLATE.newDecoder());
+	}
+
+	boolean isCompressed() {
+		return inflating != null;
+	}
+
+	/**
+	 * A compressed link's bytes are all used when they are inflated, which can make more than one line: the lines after the
+	 * first are kept here, as the hub only asks for lines when it has bytes.
+	 *
+	 * @return the next line that is already inflated, or null
+	 * @throws UncheckedIOException if the compressed bytes are damaged
+	 */
+	ByteBuffer drain() {
+		InflatingDecoder d = inflating;
+		if( d == null ) {
+			return null;
+		}
+		try {
+			return d.decode(ByteBuffer.allocate(0));
+		} catch (IOException e) {
+			throw new UncheckedIOException(e);
+		}
+	}
+
+	/** Free what the decompression holds */
+	void close() {
+		InflatingDecoder d = inflating;
+		if( d != null ) {
+			d.close();
+		}
+	}
 
 	/** @throws UncheckedIOException (the cause is the IOException) when the bytes can't be a line */
 	@Override
 	public HubFrame decode(byte[] data, int length) {
 		ByteBuffer in = ByteBuffer.wrap(data, 0, length);
+		InflatingDecoder d = inflating;
+		if( d != null ) {
+			try {
+				ByteBuffer line = d.decode(in);
+				return new HubFrame(line != null ? line : SKIPPED, Math.max(1, length));
+			} catch (IOException e) {
+				throw new UncheckedIOException(e);
+			}
+		}
 		ByteBuffer line;
 		try {
 			line = lines.decode(in);

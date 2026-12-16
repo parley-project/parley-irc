@@ -18,10 +18,14 @@
 package us.bringardner.parley.irc.server;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.nio.ByteBuffer;
 
 import us.bringardner.parley.core.hub.HubConnection;
+import us.bringardner.parley.io.compress.Compression;
+import us.bringardner.parley.io.compress.StreamEncoder;
 import us.bringardner.parley.net.server.InputThrottle;
 import us.bringardner.parley.net.server.LoginSession;
 import us.bringardner.parley.net.server.ParleySession;
@@ -36,6 +40,10 @@ final class HubTransport implements IrcTransport {
 
 	private final HubConnection connection;
 	private final ParleySession login;
+	private final IrcHubDecoder decoder;
+	// What is written from the start of compression is compressed; the lock keeps the order of what is written
+	private final Object writeLock = new Object();
+	private StreamEncoder encoder;
 	private final Object lock = new Object();
 	private InputThrottle throttle;
 	// epoch milliseconds, 0 = none
@@ -43,21 +51,33 @@ final class HubTransport implements IrcTransport {
 	private long throttleDue;
 	private long idleCheckDue;
 
-	HubTransport(HubConnection connection, ParleySession login) {
+	/** @param login the connection's login state; null for a connection this server dialed, on which nobody logs in */
+	HubTransport(HubConnection connection, ParleySession login, IrcHubDecoder decoder) {
 		this.connection = connection;
 		this.login = login;
+		this.decoder = decoder;
 	}
 
 	@Override
 	public SocketAddress getRemoteAddress() {
-		return login.getRemoteAddress();
+		if( login != null ) {
+			return login.getRemoteAddress();
+		}
+		try {
+			return new InetSocketAddress(InetAddress.getByName(connection.getRemoteHost()), connection.getRemotePort());
+		} catch (IOException e) {
+			return InetSocketAddress.createUnresolved(connection.getRemoteHost(), connection.getRemotePort());
+		}
 	}
 
 	@Override
 	public void write(ByteBuffer data) throws IOException {
-		byte[] bytes = new byte[data.remaining()];
-		data.get(bytes);
-		connection.write(bytes);
+		synchronized (writeLock) {
+			ByteBuffer out = encoder == null ? data : encoder.encode(data);
+			byte[] bytes = new byte[out.remaining()];
+			out.get(bytes);
+			connection.write(bytes);
+		}
 	}
 
 	@Override
@@ -77,12 +97,31 @@ final class HubTransport implements IrcTransport {
 
 	@Override
 	public void startCompression() throws IOException {
-		connection.startCompression();
+		synchronized (writeLock) {
+			if( encoder != null ) {
+				throw new IOException("The link is compressed already");
+			}
+			// the hub does not compress: what is written from here is deflated here, and what is read is inflated by the decoder
+			encoder = Compression.DEFLATE.newEncoder(-1);
+			decoder.startCompression();
+		}
 	}
 
 	@Override
 	public boolean isCompressed() {
-		return connection.isCompressed();
+		synchronized (writeLock) {
+			return encoder != null;
+		}
+	}
+
+	/** Free what the compression holds */
+	void closeCompression() {
+		synchronized (writeLock) {
+			if( encoder != null ) {
+				encoder.close();
+			}
+		}
+		decoder.close();
 	}
 
 	@Override

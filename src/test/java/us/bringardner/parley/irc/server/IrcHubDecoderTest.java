@@ -103,4 +103,55 @@ class IrcHubDecoderTest {
 	private static final class IrcMessageLimit {
 		static final int MAX = us.bringardner.parley.irc.protocol.IrcMessage.MAX_LINE_BYTES;
 	}
+
+	private static byte[] deflate(String text) throws Exception {
+		try (us.bringardner.parley.io.compress.StreamEncoder enc = us.bringardner.parley.io.compress.Compression.DEFLATE.newEncoder(-1)) {
+			ByteBuffer out = enc.encode(ByteBuffer.wrap(bytes(text)));
+			byte[] ret = new byte[out.remaining()];
+			out.get(ret);
+			return ret;
+		}
+	}
+
+	@Test
+	void aCompressedLinkGivesEveryLineAndUsesEveryByte() throws Exception {
+		IrcHubDecoder d = new IrcHubDecoder();
+		try {
+			d.startCompression();
+			// the lines come from one run of bytes: the first is the frame, the rest are for drain()
+			byte[] in = deflate("A\r\nB\r\nC\r\n");
+			HubFrame f = d.decode(in, in.length);
+			assertEquals("A", text(f));
+			assertEquals(in.length, f.getConsumed());
+			assertEquals("B", new String(bytesOf(d.drain()), StandardCharsets.ISO_8859_1));
+			assertEquals("C", new String(bytesOf(d.drain()), StandardCharsets.ISO_8859_1));
+			assertNull(d.drain());
+		} finally {
+			d.close();
+		}
+	}
+
+	@Test
+	void aCompressedLineInTwoPiecesIsOneFrame() throws Exception {
+		IrcHubDecoder d = new IrcHubDecoder();
+		try {
+			d.startCompression();
+			byte[] in = deflate("PING irc.example.net\r\n");
+			int half = in.length/2;
+			HubFrame first = d.decode(java.util.Arrays.copyOfRange(in, 0, half), half);
+			// all the bytes are used, though there is no line yet
+			assertSame(IrcHubDecoder.SKIPPED, first.getMessage());
+			assertEquals(half, first.getConsumed());
+			byte[] rest = java.util.Arrays.copyOfRange(in, half, in.length);
+			assertEquals("PING irc.example.net", text(d.decode(rest, rest.length)));
+		} finally {
+			d.close();
+		}
+	}
+
+	private static byte[] bytesOf(ByteBuffer b) {
+		byte[] a = new byte[b.remaining()];
+		b.get(a);
+		return a;
+	}
 }
