@@ -105,16 +105,20 @@ class OperatorTest extends ServerTestBase {
 		assertTrue(c.closedByServer());
 	}
 
+	/** Decision T69: without a user registry the server starts, with no operators */
 	@Test
-	void aServerWithoutAUserRegistryDoesNotStart() throws IOException {
+	void aServerWithoutAUserRegistryStartsAndRefusesOper() throws IOException {
 		withRegistry = false;
-		IOException e = assertThrows(IOException.class, () -> start(new IrcNode(nodeSettings()), new Properties()));
-		String text = e.getMessage();
-		assertTrue(text.contains("was not started because it has no user registry"), text);
-		assertTrue(text.contains("OPER"), text);
-		assertTrue(text.contains("'admin' permission"), text);
-		assertTrue(text.contains("parley.irc.authenticationProvider"), text);
-		assertTrue(text.contains("setUserRegistry"), text);
+		IrcServer s = start(new IrcNode(nodeSettings()), quickFailures());
+		TestClient c = register(s, "tony");
+		c.send("OPER "+OPER_NAME+" "+OPER_PASSWORD);
+		IrcMessage refused = c.readCommand("491");
+		assertEquals("No O-lines for your host", refused.getLastParam());
+		assertFalse(s.getNode().findUser("tony").isOperator());
+		assertEquals(0, s.getNode().getOperatorCount());
+		// and the server goes on working
+		c.send("PING sync");
+		c.readCommand("PONG");
 	}
 
 	@Test

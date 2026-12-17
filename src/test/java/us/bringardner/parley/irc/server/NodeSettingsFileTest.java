@@ -94,6 +94,31 @@ class NodeSettingsFileTest {
 		assertEquals(List.of("nickLenght"), n.getUnknownSettings());
 	}
 
+	/** Decision T68: a node needs no settings file, and without a name it is irc.localhost */
+	@Test
+	void aFolderWithoutASettingsFileIsANodeWithTheDefaults(@TempDir Path dir) throws IOException {
+		IrcNode n = IrcNode.open(folder(dir), null);
+		assertEquals(IrcNode.DEFAULT_NAME, n.getName());
+		assertEquals("irc.localhost", n.getName());
+		assertEquals(IrcNode.DEFAULT_REGISTRATION_TIMEOUT, n.getRegistrationTimeout());
+	}
+
+	@Test
+	void aSettingsFileWithoutANameGivesTheDefaultName(@TempDir Path dir) throws IOException {
+		FileSource root = folder(dir);
+		write(root.getChild(IrcNode.SETTINGS_FILE), "network=SharedNet\n");
+		IrcNode n = IrcNode.open(root, null);
+		assertEquals("irc.localhost", n.getName());
+		assertEquals("SharedNet", n.getNetwork());
+	}
+
+	@Test
+	void aFolderThatDoesNotExistStillStopsTheNode(@TempDir Path dir) throws IOException {
+		FileSource gone = folder(dir).getChild("not-here");
+		IOException e = assertThrows(IOException.class, () -> IrcNode.open(gone, null));
+		assertTrue(e.getMessage().contains("not-here"), e.getMessage());
+	}
+
 	@Test
 	void aMissingIncludeStopsTheNodeAndNamesTheFile(@TempDir Path dir) throws IOException {
 		FileSource root = folder(dir);

@@ -55,6 +55,15 @@ class IrcSettingsDescribedTest {
 		assertEquals("false", describe(IrcServer.PROPERTY_LINK_COMPRESSION).getDefaultValue());
 	}
 
+	/** Decision T65: the data store setting is the one AbstractNetServer describes, so a page can show it */
+	@Test
+	void theDataStoreIsDescribedSoAnApplicationCanSetIt() {
+		SettingDescriptor d = describe(IrcServer.PROPERTY_DATA_STORE);
+		assertNotNull(d, "the data store is described");
+		assertEquals(SettingType.TEXT, d.getType());
+		assertEquals("", d.currentValue(), "none until the application gives one");
+	}
+
 	@Test
 	void aServerThatWasNotGivenThemHasTheDefaults() {
 		assertEquals("isupport", describe(IrcServer.PROPERTY_NUMERIC_005).currentValue());

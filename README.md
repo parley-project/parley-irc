@@ -62,7 +62,10 @@ the other.
 
 All of a server's storage is in its DataStore (the `dataStore` setting, a path or a `filesource:`
 URL): the node's folder is the DataStore, and its settings are in `node.properties` at its root.
-The other files the node keeps (the MOTD now) are named by its settings.
+The other files the node keeps (the MOTD now) are named by its settings. The data store is required: a
+server can't start without one, and the application that runs the server gives it. The folder needs no
+`node.properties`: without one, or without a `name` in it, the node is called `irc.localhost` and the log
+says so.
 
 ```properties
 # node.properties, in the node's folder (names have no prefix here)
@@ -106,9 +109,9 @@ parley.irc.dataStore=/etc/parley/irc
 parley.irc.password=@keychain:parley/irc
 # isupport (default) sends RPL_ISUPPORT; bounce keeps 005 for RFC 2812's RPL_BOUNCE
 parley.irc.numeric005=isupport
-# required: the user registry OPER logs in against (a user who holds the admin permission
+# optional: the user registry OPER logs in against (a user who holds the admin permission
 # there becomes an IRC operator, and a service registers with its name and password);
-# the server doesn't start without one
+# without one the server starts with no operators and OPER is refused
 parley.irc.authenticationProvider=us.bringardner.parley.net.server.PropertiesUserRegistry
 ```
 

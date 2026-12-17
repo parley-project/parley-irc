@@ -137,12 +137,13 @@ class IrcMainTest extends ServerTestBase {
 	/** A server that can't start still fails */
 	@Test
 	void aServerThatCantStartStillFails() throws InterruptedException {
-		IrcServer s = new IrcServer(IrcServer.PROPERTY_PREFIX, 0); // no user registry (D48)
+		IrcServer s = new IrcServer(IrcServer.PROPERTY_PREFIX, 0); // no data store: the server must have one (T66)
 		try {
 			s.startAndWait(5000);
-			org.junit.jupiter.api.Assertions.fail("no registry: it must not start");
+			org.junit.jupiter.api.Assertions.fail("no data store: it must not start");
 		} catch (IOException e) {
-			assertTrue(e.getMessage().contains("user registry"), e.getMessage());
+			assertTrue(e.getMessage().contains("data store"), e.getMessage());
+			assertTrue(e.getMessage().contains("parley.irc.dataStore"), e.getMessage());
 		}
 	}
 

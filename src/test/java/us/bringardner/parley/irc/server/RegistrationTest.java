@@ -305,9 +305,11 @@ class RegistrationTest extends ServerTestBase {
 	}
 
 	@Test
-	void nodeIsRequired() {
+	void nodeIsRequired() throws IOException {
+		// no node and no data store to make one from: the server must have a data store (decision T66)
 		assertThrows(IOException.class, () -> start(null, new Properties()));
-		assertThrows(IOException.class, () -> new IrcNode(new Properties()));
+		// a node with no name is irc.localhost (decision T68), but a name that isn't a server name is refused
+		assertEquals("irc.localhost", new IrcNode(new Properties()).getName());
 		Properties p = new Properties();
 		p.setProperty(IrcNode.PROPERTY_NAME, "nodots");
 		assertThrows(IOException.class, () -> new IrcNode(p));
@@ -391,11 +393,10 @@ class RegistrationTest extends ServerTestBase {
 	void missingNodeFolderOrFile(@TempDir Path dir) throws IOException {
 		FileSource root = folder(dir);
 		assertThrows(IOException.class, () -> IrcNode.open(root.getChild("none"), null));
-		// a folder without node.properties
-		IOException e = assertThrows(IOException.class, () -> IrcNode.open(root, null));
-		assertTrue(e.getMessage().contains(IrcNode.SETTINGS_FILE), e.getMessage());
-		IOException e2 = assertThrows(IOException.class, () -> startIn(root, new Properties()));
-		assertTrue(e2.getMessage().contains(IrcNode.SETTINGS_FILE), e2.getMessage());
+		// a folder without node.properties is a node with the defaults (decision T68), and a server can start on it
+		assertEquals("irc.localhost", IrcNode.open(root, null).getName());
+		IrcServer s = startIn(root, new Properties());
+		assertEquals("irc.localhost", s.getNode().getName());
 	}
 
 	@Test

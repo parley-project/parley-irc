@@ -79,9 +79,10 @@ import us.bringardner.parley.net.server.ParleyServer;
  * plus the settings of every parley-net server (dataStore, bindAddress, maxConnections,
  * maxConnectionsPerClient, allowedClients ...).
  * <p>
- * The server needs a user registry (the {@code authenticationProvider} setting, or
- * {@link #setUserRegistry}); without one it doesn't start. OPER logs the client in against it and
- * the permission {@code admin} makes an operator (decision D48).
+ * The server can have a user registry (the {@code authenticationProvider} setting, or
+ * {@link #setUserRegistry}) for its operators; without one it starts anyway, with no operators, and OPER is
+ * refused (decision T69). OPER logs the client in against it and the permission {@code admin} makes an
+ * operator (decision D48).
  * <p>
  * IRC clients don't log in, so the server's loginTimeLimit doesn't apply; the node's
  * registrationTimeout does instead. A wrong PASS is a refused login to the framework
@@ -201,22 +202,18 @@ public class IrcServer extends ParleyServer {
 	}
 
 	private synchronized void prepare() throws IOException {
-		// OPER logs in against the server's user registry (decision D48), so one is required
+		// OPER logs in against the server's user registry (decision D48). Without one the server still starts,
+		// with no operators: OPER is refused (decision T69)
 		if( getUserRegistry() == null ) {
-			String setting = propertyName(AUTHENTICATION_PROVIDER_PROPERTY);
-			throw new IOException("The IRC server "+getName()+" was not started because it has no user registry. "
-					+"An IRC server needs one: the OPER command checks an operator's name and password against it, "
-					+"and only a user who holds the 'admin' permission there becomes an IRC operator. "
-					+"To fix it, set "+setting+" to the class name of a user registry "
-					+"(for example us.bringardner.parley.net.server.PropertiesUserRegistry), "
-					+"or call setUserRegistry(...) before starting the server.");
+			logWarn("The IRC server "+getName()+" has no user registry, so it has no operators: OPER is refused. "
+					+"Set "+propertyName(AUTHENTICATION_PROVIDER_PROPERTY)+" to the class name of a user registry to have them.");
 		}
 		IrcNode n = node;
 		if( n == null ) {
 			FileSource store = getDataStore();
 			if( store == null ) {
 				throw new IOException("Server "+getName()+" has no data store: set "+propertyName(PROPERTY_DATA_STORE)
-						+" to the IRC node's folder, which holds its "+IrcNode.SETTINGS_FILE);
+						+" to the IRC node's folder, which can hold its "+IrcNode.SETTINGS_FILE);
 			}
 			n = IrcNode.open(store, this::resolveInDataStore);
 			node = n;
@@ -345,6 +342,7 @@ public class IrcServer extends ParleyServer {
 	@Override
 	public List<SettingDescriptor> getSettingDescriptors() {
 		List<SettingDescriptor> ret = super.getSettingDescriptors();
+		ret.add(dataStoreDescriptor());
 		ret.add(SettingDescriptor.builder(PROPERTY_PASSWORD, SettingType.SECRET)
 				.label("Connection password")
 				.description("Where the password a client must send with PASS is kept: a reference such as @keychain:..., @file:... or @env:..., never the password itself. "

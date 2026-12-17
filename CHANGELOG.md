@@ -2,6 +2,12 @@
 
 ## parley-irc 2.0.0 (unreleased)
 
+### Changed (2026-12-16: an installed server starts without anyone preparing the host)
+
+- `IrcServer` describes the `dataStore` setting (the descriptor `AbstractNetServer` provides), so an application can show and set it. The data store is still required.
+- A node needs no `node.properties`: a folder without one is a node with the defaults. A node with no `name` is called `irc.localhost` (`IrcNode.DEFAULT_NAME`), and the log warns that it is using it.
+- A server with no user registry starts, with no operators: OPER is refused with 491, and the log says how to set `authenticationProvider`. It used to refuse to start.
+
 ### Added (2026-12-16: the links as records)
 
 - The `links` setting is described as a list of records (parley-core `SettingType.RECORDS`), one for each server this one may dial, with the fields `name`, `host`, `port`, `secure`, `password` and `autoConnect`: `name=irc2.example,host=10.0.0.2,port=6697,secure=true,password=@env:LINK,autoConnect=true;name=irc3.example,host=h3`. They are the settings `link.<name>.host`, `.port`, `.secure`, `.password` and `.autoConnect` in one value. The older form, a list of names with the `link.<name>.*` settings, is still read (a value with `=` is the new form). The server refuses a name that is not a server name, a missing host and a password that is not a reference.

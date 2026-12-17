@@ -145,6 +145,8 @@ public class IrcNode extends BaseObject {
 			PROPERTY_RESERVATION_LIMIT, PROPERTY_ADMIN_LOCATION_1, PROPERTY_ADMIN_LOCATION_2, PROPERTY_ADMIN_EMAIL)));
 
 	public static final long DEFAULT_REGISTRATION_TIMEOUT = 60_000;
+	/** The node's name when its settings don't give one (decision T68) */
+	public static final String DEFAULT_NAME = "irc.localhost";
 	public static final long DEFAULT_PING_INTERVAL = 120_000;
 	public static final long DEFAULT_PING_TIMEOUT = 120_000;
 	/** RFC 2813 section 5.8: each message moves the client's timer 2 seconds on */
@@ -271,7 +273,9 @@ public class IrcNode extends BaseObject {
 		unknownSettings = findUnknown(settings, origins);
 		String n = getProperty(PROPERTY_NAME);
 		if( n == null || n.trim().isEmpty() ) {
-			throw new IOException("The IRC node"+where()+" has no "+PROPERTY_NAME);
+			n = DEFAULT_NAME;
+			logWarn("The IRC node"+where()+" has no "+PROPERTY_NAME+", so its name is "+DEFAULT_NAME+": set "+PROPERTY_NAME
+					+" in "+SETTINGS_FILE+" to give it the name of its host");
 		}
 		n = n.trim();
 		if( !isServerName(n) ) {
@@ -318,7 +322,8 @@ public class IrcNode extends BaseObject {
 				ret = OPEN.get(key);
 				if( ret == null ) {
 					SettingsFile file = load(dir);
-					ret = new IrcNode(file.getProperties(), file.getOrigins(), dir, resolver);
+					ret = file == null ? new IrcNode(new Properties(), null, dir, resolver)
+							: new IrcNode(file.getProperties(), file.getOrigins(), dir, resolver);
 					OPEN.put(key, ret);
 				}
 			}
@@ -329,7 +334,7 @@ public class IrcNode extends BaseObject {
 	/**
 	 * The node's settings file, read the way every Parley settings file is (core's {@link BaseObject#readSettingsFile}):
 	 * {@code parley.include} brings in other files (its name may have {@code ${name}} variables), and the file says which file each
-	 * setting is in
+	 * setting is in, or null when the folder has no settings file
 	 */
 	private static SettingsFile load(FileSource dir) throws IOException {
 		if( !dir.isDirectory() ) {
@@ -337,7 +342,8 @@ public class IrcNode extends BaseObject {
 		}
 		FileSource file = dir.getChild(SETTINGS_FILE);
 		if( !file.exists() ) {
-			throw new IOException("The IRC node's settings file "+file.getAbsolutePath()+" doesn't exist");
+			// a node needs no settings file: every setting has a default (decision T68)
+			return null;
 		}
 		return readSettingsFile(file.toURI().toString());
 	}
