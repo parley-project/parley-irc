@@ -342,7 +342,6 @@ public class IrcServer extends ParleyServer {
 	@Override
 	public List<SettingDescriptor> getSettingDescriptors() {
 		List<SettingDescriptor> ret = super.getSettingDescriptors();
-		ret.add(dataStoreDescriptor());
 		ret.add(SettingDescriptor.builder(PROPERTY_PASSWORD, SettingType.SECRET)
 				.label("Connection password")
 				.description("Where the password a client must send with PASS is kept: a reference such as @keychain:..., @file:... or @env:..., never the password itself. "

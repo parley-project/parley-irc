@@ -4,7 +4,7 @@
 
 ### Changed (2026-12-16: an installed server starts without anyone preparing the host)
 
-- `IrcServer` describes the `dataStore` setting (the descriptor `AbstractNetServer` provides), so an application can show and set it. The data store is still required.
+- The `dataStore` setting is described for `IrcServer` by `AbstractNetServer`, like for every server, so an application can show and set it. The data store is still required.
 - A node needs no `node.properties`: a folder without one is a node with the defaults. A node with no `name` is called `irc.localhost` (`IrcNode.DEFAULT_NAME`), and the log warns that it is using it.
 - A server with no user registry starts, with no operators: OPER is refused with 491, and the log says how to set `authenticationProvider`. It used to refuse to start.
 
