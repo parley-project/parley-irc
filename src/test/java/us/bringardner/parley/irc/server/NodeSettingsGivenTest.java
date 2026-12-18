@@ -79,6 +79,18 @@ class NodeSettingsGivenTest {
 		assertTrue(d.isRequired());
 	}
 
+	/** Decision (Dec 18 2026, T222): one value for each server, so a group of servers can't share them */
+	@Test
+	void theNameAndTheLinksAreOneValueForEachServer() {
+		java.util.TreeSet<String> own = new java.util.TreeSet<String>();
+		for (SettingDescriptor d : server.getSettingDescriptors()) {
+			if( !d.isSharable() ) {
+				own.add(d.getKey());
+			}
+		}
+		assertEquals(new java.util.TreeSet<String>(List.of("port", "listeners", "node.name", "links")), own);
+	}
+
 	@Test
 	void aNameThatIsNotAHostNameIsRefused() {
 		Map<String, String> m = new HashMap<String, String>();

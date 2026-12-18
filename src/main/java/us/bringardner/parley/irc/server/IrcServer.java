@@ -404,6 +404,7 @@ public class IrcServer extends ParleyServer {
 								.description("Where the password sent with PASS is kept: a reference such as @keychain:..., @file:... or @env:..., never the password itself.").build(),
 						SettingDescriptor.builder("autoConnect", SettingType.TRUE_FALSE).label("Dial automatically")
 								.description("true to dial when this server starts, and again after the link ends.").defaultValue("false").build())
+				.sharable(false)
 				.setter(value -> apply(PROPERTY_LINKS, value))
 				.getter(() -> setting(PROPERTY_LINKS, ""))
 				.build());
@@ -439,14 +440,14 @@ public class IrcServer extends ParleyServer {
 
 	private void node(List<SettingDescriptor> list, String name, SettingType type, String label, String description, String defaultValue,
 			boolean advanced, Integer min) {
-		node(list, name, type, label, description, defaultValue, advanced, min, false);
+		node(list, name, type, label, description, defaultValue, advanced, min, false, true);
 	}
 
 	private void node(List<SettingDescriptor> list, String name, SettingType type, String label, String description, String defaultValue,
-			boolean advanced, Integer min, boolean required) {
+			boolean advanced, Integer min, boolean required, boolean sharable) {
 		String key = NODE_PREFIX+name;
 		SettingDescriptor.Builder b = SettingDescriptor.builder(key, type).label(label).description(description).advanced(advanced)
-				.required(required)
+				.required(required).sharable(sharable)
 				.setter(value -> apply(key, value))
 				.getter(() -> setting(key, defaultValue == null ? "" : defaultValue));
 		if( defaultValue != null ) {
@@ -464,7 +465,7 @@ public class IrcServer extends ParleyServer {
 				"The name this IRC server calls itself: a host name such as irc.example.com. It starts as irc in the primary domain of the "
 				+ "administration. It is what clients and linked servers see, and it has to be the same name in the links of the servers "
 				+ "that link to this one; it needs no DNS entry. Servers that link together each need their own.",
-				"irc." + ServerManager.PRIMARY_DOMAIN, false, null, true);
+				"irc." + ServerManager.PRIMARY_DOMAIN, false, null, true, false);
 		node(ret, IrcNode.PROPERTY_DESCRIPTION, SettingType.TEXT, "Description",
 				"A line about this server, sent in the replies to INFO, LINKS and WHOIS. Empty: the server's name.", null, false, null);
 		node(ret, IrcNode.PROPERTY_NETWORK, SettingType.TEXT, "Network name",
