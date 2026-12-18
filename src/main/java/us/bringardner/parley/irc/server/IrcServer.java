@@ -466,4 +466,13 @@ public class IrcServer extends ParleyServer {
 		}
 		return given != null && MessageDigest.isEqual(p, given.getBytes(StandardCharsets.UTF_8));
 	}
+
+	/** @return {@value #SHORT_NAME}: an administration tool starts the data store of this kind of server with it */
+	@Override
+	public String getShortName() {
+		return SHORT_NAME;
+	}
+
+	/** The short name of this kind of server */
+	public static final String SHORT_NAME = "irc";
 }
