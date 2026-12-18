@@ -73,6 +73,13 @@ class NodeSettingsGivenTest {
 	}
 
 	@Test
+	void theNameStartsAsIrcInThePrimaryDomainAndMustBeGiven() {
+		SettingDescriptor d = describe("node.name");
+		assertEquals("irc.${primaryDomain}", d.getDefaultValue(), "the administration puts its primary domain in");
+		assertTrue(d.isRequired());
+	}
+
+	@Test
 	void aNameThatIsNotAHostNameIsRefused() {
 		Map<String, String> m = new HashMap<String, String>();
 		m.put(server.propertyName("node.name"), "localname");

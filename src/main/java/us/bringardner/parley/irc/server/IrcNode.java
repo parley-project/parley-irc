@@ -275,7 +275,7 @@ public class IrcNode extends BaseObject {
 		if( n == null || n.trim().isEmpty() ) {
 			n = DEFAULT_NAME;
 			logWarn("The IRC node"+where()+" has no "+PROPERTY_NAME+", so its name is "+DEFAULT_NAME+": set "+PROPERTY_NAME
-					+" in "+SETTINGS_FILE+" to give it the name of its host");
+					+" in "+SETTINGS_FILE+", or the server's "+IrcServer.NODE_PREFIX+PROPERTY_NAME+" setting, to give it the name of its host");
 		}
 		n = n.trim();
 		if( !isServerName(n) ) {

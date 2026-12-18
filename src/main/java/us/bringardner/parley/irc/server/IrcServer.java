@@ -52,6 +52,7 @@ import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.files.credentials.Credentials;
 import us.bringardner.parley.irc.protocol.IrcMessage;
 import us.bringardner.parley.net.server.ParleyServer;
+import us.bringardner.parley.net.server.ServerManager;
 
 /**
  * An IRC server: a Parley server on one port, serving the clients of an {@link IrcNode} (decisions
@@ -438,8 +439,14 @@ public class IrcServer extends ParleyServer {
 
 	private void node(List<SettingDescriptor> list, String name, SettingType type, String label, String description, String defaultValue,
 			boolean advanced, Integer min) {
+		node(list, name, type, label, description, defaultValue, advanced, min, false);
+	}
+
+	private void node(List<SettingDescriptor> list, String name, SettingType type, String label, String description, String defaultValue,
+			boolean advanced, Integer min, boolean required) {
 		String key = NODE_PREFIX+name;
 		SettingDescriptor.Builder b = SettingDescriptor.builder(key, type).label(label).description(description).advanced(advanced)
+				.required(required)
 				.setter(value -> apply(key, value))
 				.getter(() -> setting(key, defaultValue == null ? "" : defaultValue));
 		if( defaultValue != null ) {
@@ -454,8 +461,10 @@ public class IrcServer extends ParleyServer {
 	/** the settings of the node this server serves: they are the ones the node's settings file may hold (see IrcNode.KNOWN_SETTINGS) */
 	private void addNodeDescriptors(List<SettingDescriptor> ret) {
 		node(ret, IrcNode.PROPERTY_NAME, SettingType.TEXT, "Server name",
-				"The name this IRC server calls itself, which is the host name of the machine it runs on, such as irc.example.com. "
-				+ "Empty: " + IrcNode.DEFAULT_NAME + ", which only works for a server nothing else links to.", null, false, null);
+				"The name this IRC server calls itself: a host name such as irc.example.com. It starts as irc in the primary domain of the "
+				+ "administration. It is what clients and linked servers see, and it has to be the same name in the links of the servers "
+				+ "that link to this one; it needs no DNS entry. Servers that link together each need their own.",
+				"irc." + ServerManager.PRIMARY_DOMAIN, false, null, true);
 		node(ret, IrcNode.PROPERTY_DESCRIPTION, SettingType.TEXT, "Description",
 				"A line about this server, sent in the replies to INFO, LINKS and WHOIS. Empty: the server's name.", null, false, null);
 		node(ret, IrcNode.PROPERTY_NETWORK, SettingType.TEXT, "Network name",
