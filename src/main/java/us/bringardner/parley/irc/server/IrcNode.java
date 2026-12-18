@@ -312,24 +312,67 @@ public class IrcNode extends BaseObject {
 	 * @throws IOException if the settings file can't be read or its settings are wrong
 	 */
 	public static IrcNode open(FileSource dir, PathResolver resolver) throws IOException {
+		return open(dir, resolver, Collections.<String, String>emptyMap());
+	}
+
+	/**
+	 * Like {@link #open(FileSource, PathResolver)}, with settings the server was given (by an application, or in its own
+	 * properties) that win over the ones in the node's settings file. Each call that returns a node must be matched by a
+	 * {@link #release(IrcNode)} when the server stops, and the node is made again, from the file and the settings then given,
+	 * when its last server has stopped. A server that opens a node other servers already use gets that node, with the
+	 * settings it was made with, and a warning when the settings this server gave are not the same.
+	 *
+	 * @param overrides the node settings the server was given, by name (see {@link #KNOWN_SETTINGS}); empty ones are not given
+	 */
+	public static IrcNode open(FileSource dir, PathResolver resolver, Map<String, String> overrides) throws IOException {
 		if( dir == null ) {
 			throw new IOException("No IRC node folder");
 		}
-		String key = dir.getAbsolutePath();
-		IrcNode ret = OPEN.get(key);
-		if( ret == null ) {
-			synchronized (OPEN) {
-				ret = OPEN.get(key);
-				if( ret == null ) {
-					SettingsFile file = load(dir);
-					ret = file == null ? new IrcNode(new Properties(), null, dir, resolver)
-							: new IrcNode(file.getProperties(), file.getOrigins(), dir, resolver);
-					OPEN.put(key, ret);
+		Map<String, String> given = new java.util.TreeMap<String, String>();
+		if( overrides != null ) {
+			overrides.forEach((k, v) -> {
+				if( v != null && !v.trim().isEmpty() ) {
+					given.put(k, v.trim());
 				}
+			});
+		}
+		String key = dir.getAbsolutePath();
+		synchronized (OPEN) {
+			IrcNode ret = OPEN.get(key);
+			if( ret == null ) {
+				SettingsFile file = load(dir);
+				Properties settings = new Properties();
+				if( file != null ) {
+					settings.putAll(file.getProperties());
+				}
+				settings.putAll(given);
+				ret = new IrcNode(settings, file == null ? null : file.getOrigins(), dir, resolver);
+				ret.given = given;
+				OPEN.put(key, ret);
+			} else if( !given.equals(ret.given) ) {
+				ret.logWarn("The IRC node"+ret.where()+" is already running for another server, with its settings: the settings this server gives it are ignored until every server that uses it has stopped");
+			}
+			ret.uses++;
+			return ret;
+		}
+	}
+
+	/** What a server does when it stops, for each node it opened: the node is forgotten when no server uses it any more */
+	public static void release(IrcNode node) {
+		if( node == null || node.folder == null ) {
+			return;
+		}
+		synchronized (OPEN) {
+			if( --node.uses <= 0 ) {
+				OPEN.remove(node.folder.getAbsolutePath(), node);
 			}
 		}
-		return ret;
 	}
+
+	/** the settings the servers gave when the node was made (they win over the file's), by name */
+	private volatile Map<String, String> given = Collections.emptyMap();
+	/** how many servers have it open */
+	private int uses;
 
 	/**
 	 * The node's settings file, read the way every Parley settings file is (core's {@link BaseObject#readSettingsFile}):

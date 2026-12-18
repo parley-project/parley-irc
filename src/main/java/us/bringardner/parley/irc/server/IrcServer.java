@@ -105,6 +105,11 @@ public class IrcServer extends ParleyServer {
 	public static final String PROPERTY_LINK_RETRY_MAX = "linkRetryMax";
 	/** true: links to and from this server are compressed when the other server wants it too (RFC 2813 section 5.3.1.1; default false) */
 	public static final String PROPERTY_LINK_COMPRESSION = "linkCompression";
+	/**
+	 * The node's settings (name, description, motd, flood limits ...) are this server's settings too, under this prefix, as in
+	 * {@code node.name}: what is given wins over the node's {@value IrcNode#SETTINGS_FILE}, which a node needs none of
+	 */
+	public static final String NODE_PREFIX = "node.";
 	public static final String NUMERIC_005_ISUPPORT = "isupport";
 	public static final String NUMERIC_005_BOUNCE = "bounce";
 	/** RFC 7194 section 1 */
@@ -115,6 +120,8 @@ public class IrcServer extends ParleyServer {
 	public static final String CREDENTIALS_ID = "irc";
 
 	private volatile IrcNode node;
+	/** true when this server opened the node itself (from its data store), so it lets the node go when it stops */
+	private volatile boolean nodeOpened;
 	private volatile LinkDialer dialer;
 	private volatile byte[] password;
 	private volatile boolean isupport = true;
@@ -215,8 +222,9 @@ public class IrcServer extends ParleyServer {
 				throw new IOException("Server "+getName()+" has no data store: set "+propertyName(PROPERTY_DATA_STORE)
 						+" to the IRC node's folder, which can hold its "+IrcNode.SETTINGS_FILE);
 			}
-			n = IrcNode.open(store, this::resolveInDataStore);
+			n = IrcNode.open(store, this::resolveInDataStore, nodeSettingsGiven());
 			node = n;
+			nodeOpened = true;
 		}
 		String mode = setting(PROPERTY_NUMERIC_005, NUMERIC_005_ISUPPORT).trim().toLowerCase(Locale.ROOT);
 		if( mode.equals(NUMERIC_005_ISUPPORT) ) {
@@ -268,6 +276,26 @@ public class IrcServer extends ParleyServer {
 			d.close();
 		}
 		super.stop();
+		if( nodeOpened ) {
+			// the node is made again, from the settings then given, the next time a server starts
+			nodeOpened = false;
+			IrcNode n = node;
+			node = null;
+			IrcNode.release(n);
+		}
+	}
+
+	/** the node settings this server was given, by the node's names: what an application gave, else this server's properties */
+	private Map<String, String> nodeSettingsGiven() {
+		Map<String, String> ret = new java.util.TreeMap<String, String>();
+		for (String name : IrcNode.KNOWN_SETTINGS) {
+			String key = NODE_PREFIX+name;
+			String v = applied.containsKey(key) ? applied.get(key) : getProperty(propertyName(key));
+			if( v != null && !v.trim().isEmpty() ) {
+				ret.put(name, v.trim());
+			}
+		}
+		return ret;
 	}
 
 	/** @return the node this server serves, null before it is set or the server starts */
@@ -404,7 +432,71 @@ public class IrcServer extends ParleyServer {
 				.setter(value -> apply(PROPERTY_LINK_COMPRESSION, value))
 				.getter(() -> setting(PROPERTY_LINK_COMPRESSION, "false"))
 				.build());
+		addNodeDescriptors(ret);
 		return ret;
+	}
+
+	private void node(List<SettingDescriptor> list, String name, SettingType type, String label, String description, String defaultValue,
+			boolean advanced, Integer min) {
+		String key = NODE_PREFIX+name;
+		SettingDescriptor.Builder b = SettingDescriptor.builder(key, type).label(label).description(description).advanced(advanced)
+				.setter(value -> apply(key, value))
+				.getter(() -> setting(key, defaultValue == null ? "" : defaultValue));
+		if( defaultValue != null ) {
+			b.defaultValue(defaultValue);
+		}
+		if( min != null ) {
+			b.min(min);
+		}
+		list.add(b.build());
+	}
+
+	/** the settings of the node this server serves: they are the ones the node's settings file may hold (see IrcNode.KNOWN_SETTINGS) */
+	private void addNodeDescriptors(List<SettingDescriptor> ret) {
+		node(ret, IrcNode.PROPERTY_NAME, SettingType.TEXT, "Server name",
+				"The name this IRC server calls itself, which is the host name of the machine it runs on, such as irc.example.com. "
+				+ "Empty: " + IrcNode.DEFAULT_NAME + ", which only works for a server nothing else links to.", null, false, null);
+		node(ret, IrcNode.PROPERTY_DESCRIPTION, SettingType.TEXT, "Description",
+				"A line about this server, sent in the replies to INFO, LINKS and WHOIS. Empty: the server's name.", null, false, null);
+		node(ret, IrcNode.PROPERTY_NETWORK, SettingType.TEXT, "Network name",
+				"The name of the IRC network this server is part of, sent to clients. Empty: none.", null, false, null);
+		node(ret, IrcNode.PROPERTY_MOTD, SettingType.FILE_PATH, "Message of the day",
+				"The file with the message clients are shown when they connect. Relative to this server's data store. Empty: none.", null, false, null);
+		node(ret, IrcNode.PROPERTY_ADMIN_LOCATION_1, SettingType.TEXT, "Admin location 1",
+				"The first line ADMIN answers with, usually where the server is.", null, true, null);
+		node(ret, IrcNode.PROPERTY_ADMIN_LOCATION_2, SettingType.TEXT, "Admin location 2",
+				"The second line ADMIN answers with, usually who runs it.", null, true, null);
+		node(ret, IrcNode.PROPERTY_ADMIN_EMAIL, SettingType.TEXT, "Admin e-mail",
+				"The address ADMIN answers with, to reach whoever runs the server.", null, true, null);
+		node(ret, IrcNode.PROPERTY_NICK_LENGTH, SettingType.WHOLE_NUMBER, "Longest nickname",
+				"How many characters a nickname may have.", String.valueOf(us.bringardner.parley.irc.protocol.IrcSyntax.RFC_NICKNAME_LENGTH), true, 1);
+		node(ret, IrcNode.PROPERTY_REGISTRATION_TIMEOUT, SettingType.TIME_SPAN, "Time to register",
+				"How long a new connection may take to register before it is ended.", "1m", true, null);
+		node(ret, IrcNode.PROPERTY_PING_INTERVAL, SettingType.TIME_SPAN, "Ping a quiet client after",
+				"How long a connection may be quiet before the server pings it.", "2m", true, null);
+		node(ret, IrcNode.PROPERTY_PING_TIMEOUT, SettingType.TIME_SPAN, "Wait for the answer to a ping",
+				"How long the server waits for the answer to a ping before it ends the connection.", "2m", true, null);
+		node(ret, IrcNode.PROPERTY_FLOOD_PENALTY, SettingType.TIME_SPAN, "Flood penalty",
+				"How far each message from a client moves its flood timer on (RFC 2813 section 5.8).", "2s", true, null);
+		node(ret, IrcNode.PROPERTY_FLOOD_LIMIT, SettingType.TIME_SPAN, "Flood limit",
+				"How far ahead a client's flood timer may run before its messages wait (RFC 2813 section 5.8).", "10s", true, null);
+		node(ret, IrcNode.PROPERTY_MAX_SEND_QUEUE, SettingType.WHOLE_NUMBER, "Largest send queue",
+				"How many bytes may wait to be sent to one client before it is ended.", String.valueOf(IrcNode.DEFAULT_MAX_SEND_QUEUE), true, 1);
+		node(ret, IrcNode.PROPERTY_MAX_CHANNELS, SettingType.WHOLE_NUMBER, "Most channels for a user",
+				"How many channels a user may be on at once.", String.valueOf(IrcNode.DEFAULT_MAX_CHANNELS), true, 1);
+		node(ret, IrcNode.PROPERTY_WHOWAS_SIZE, SettingType.WHOLE_NUMBER, "Nicknames WHOWAS remembers",
+				"How many departed nicknames WHOWAS remembers. 0 is none.", String.valueOf(IrcNode.DEFAULT_WHOWAS_SIZE), true, 0);
+		node(ret, IrcNode.PROPERTY_NICK_DELAY, SettingType.WHOLE_NUMBER, "Nickname delay",
+				"Seconds a nickname is kept for its user after a split or a KILL (RFC 2813 sections 4.1.6 and 5.7). 0 is off.", "0", true, 0);
+		node(ret, IrcNode.PROPERTY_CHANNEL_DELAY, SettingType.WHOLE_NUMBER, "Channel delay",
+				"Seconds a channel that lost an operator to a split stays unavailable (RFC 2811 sections 3.1 and 5.1). 0 is off.", "0", true, 0);
+		node(ret, IrcNode.PROPERTY_SAFE_LOOK_AHEAD, SettingType.WHOLE_NUMBER, "Safe channel look-ahead",
+				"Seconds a short name stays unavailable for new safe channels after a safe channel of that name lost members to a split "
+				+ "(RFC 2811 section 5.2.3). It only applies with a channel delay.", String.valueOf(IrcNode.DEFAULT_SAFE_LOOK_AHEAD), true, 0);
+		node(ret, IrcNode.PROPERTY_REOP_DELAY, SettingType.WHOLE_NUMBER, "Reop delay",
+				"Seconds without an operator before mode r gives one back (RFC 2811 sections 4.2.7 and 5.2.5). 0 is off.", "0", true, 0);
+		node(ret, IrcNode.PROPERTY_RESERVATION_LIMIT, SettingType.WHOLE_NUMBER, "Most reservations",
+				"How many nicknames, and how many channels, the delays can keep at once.", String.valueOf(IrcNode.DEFAULT_RESERVATION_LIMIT), true, 1);
 	}
 
 	/** also what only this server can say is wrong: a password that is not a reference, a link that is not a server name */
@@ -415,6 +507,11 @@ public class IrcServer extends ParleyServer {
 		if( password != null && !password.trim().isEmpty() && !CredentialRef.isReference(password.trim()) ) {
 			ret.add(new SettingProblem(propertyName(PROPERTY_PASSWORD),
 					"must name where the password is kept (@keychain:..., @file:..., @env:...), not hold it"));
+		}
+		String nodeName = values.get(propertyName(NODE_PREFIX+IrcNode.PROPERTY_NAME));
+		if( nodeName != null && !nodeName.trim().isEmpty() && !IrcNode.isServerName(nodeName.trim()) ) {
+			ret.add(new SettingProblem(propertyName(NODE_PREFIX+IrcNode.PROPERTY_NAME),
+					"must be the host name of this server: letters, digits, - and ., with at least one dot, such as irc.example.com"));
 		}
 		String links = values.get(propertyName(PROPERTY_LINKS));
 		if( links != null && Records.isRecords(links) ) {

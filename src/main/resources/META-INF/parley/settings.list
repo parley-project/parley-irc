@@ -1,6 +1,6 @@
 # The settings parley-irc reads, for the servers' start-up check (parley-net's KnownSettings: the
 # format is described there). Add a name here when code here starts reading it. The node's own
-# settings (name, motd, floodPenalty ...) are in the node's node.properties, not here.
+# settings (name, motd, floodPenalty ...) are in the node's node.properties, or given as <server>.node.<name>.
 
 # the server (TLS is its secure setting); a deployment that runs more than one gives each its own
 # prefix and adds it here
@@ -14,3 +14,4 @@ prefix parley.irc
 <server>.linkRetryMax
 <server>.linkCompression
 <server>.link.**
+<server>.node.**
