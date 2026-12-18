@@ -43,6 +43,7 @@ import us.bringardner.parley.core.hub.HubListener;
 import us.bringardner.parley.core.hub.HubTlsProfile;
 import us.bringardner.parley.core.setting.Records;
 import us.bringardner.parley.core.setting.SettingDescriptor;
+import us.bringardner.parley.core.setting.SettingSections;
 import us.bringardner.parley.core.setting.SettingProblem;
 import us.bringardner.parley.core.setting.SettingType;
 
@@ -372,6 +373,7 @@ public class IrcServer extends ParleyServer {
 	public List<SettingDescriptor> getSettingDescriptors() {
 		List<SettingDescriptor> ret = super.getSettingDescriptors();
 		ret.add(SettingDescriptor.builder(PROPERTY_PASSWORD, SettingType.SECRET)
+				.section(SettingSections.CONNECTIONS)
 				.label("Connection password")
 				.description("Where the password a client must send with PASS is kept: a reference such as @keychain:..., @file:... or @env:..., never the password itself. "
 						+"Empty: PASS is accepted and ignored.")
@@ -379,6 +381,7 @@ public class IrcServer extends ParleyServer {
 				.getter(() -> setting(PROPERTY_PASSWORD, ""))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_NUMERIC_005, SettingType.CHOICE)
+				.section("Identity")
 				.label("Reply number 005")
 				.description("What 005 means: isupport sends the server's features (RPL_ISUPPORT) after a client registers; bounce keeps 005 for RFC 2812's RPL_BOUNCE.")
 				.defaultValue(NUMERIC_005_ISUPPORT)
@@ -388,6 +391,7 @@ public class IrcServer extends ParleyServer {
 				.getter(() -> setting(PROPERTY_NUMERIC_005, NUMERIC_005_ISUPPORT))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_LINKS, SettingType.RECORDS)
+				.section("Links")
 				.label("Servers to link to")
 				.description("The IRC servers this one may dial, one record for each. The name is the server's name (what it calls itself).")
 				.fields(
@@ -409,6 +413,7 @@ public class IrcServer extends ParleyServer {
 				.getter(() -> setting(PROPERTY_LINKS, ""))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_LINK_RETRY, SettingType.WHOLE_NUMBER)
+				.section("Links")
 				.label("Dial again after")
 				.description("Seconds before an automatic dial to another server is tried again after it failed. Each failure in a row doubles the wait, up to the longest wait.")
 				.defaultValue("30")
@@ -418,6 +423,7 @@ public class IrcServer extends ParleyServer {
 				.getter(() -> setting(PROPERTY_LINK_RETRY, "30"))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_LINK_RETRY_MAX, SettingType.WHOLE_NUMBER)
+				.section("Links")
 				.label("Longest wait to dial again")
 				.description("Seconds, the most the wait between automatic dials grows to after failures in a row.")
 				.defaultValue(String.valueOf(LinkDialer.DEFAULT_RETRY_MAX))
@@ -427,6 +433,7 @@ public class IrcServer extends ParleyServer {
 				.getter(() -> setting(PROPERTY_LINK_RETRY_MAX, String.valueOf(LinkDialer.DEFAULT_RETRY_MAX)))
 				.build());
 		ret.add(SettingDescriptor.builder(PROPERTY_LINK_COMPRESSION, SettingType.TRUE_FALSE)
+				.section("Links")
 				.label("Compress links")
 				.description("Compress the links to and from this server when the other server wants it too (RFC 2813 section 5.3.1.1).")
 				.defaultValue("false")
@@ -447,7 +454,7 @@ public class IrcServer extends ParleyServer {
 			boolean advanced, Integer min, boolean required, boolean sharable) {
 		String key = NODE_PREFIX+name;
 		SettingDescriptor.Builder b = SettingDescriptor.builder(key, type).label(label).description(description).advanced(advanced)
-				.required(required).sharable(sharable)
+				.required(required).sharable(sharable).section(nodeSection(name))
 				.setter(value -> apply(key, value))
 				.getter(() -> setting(key, defaultValue == null ? "" : defaultValue));
 		if( defaultValue != null ) {
@@ -457,6 +464,30 @@ public class IrcServer extends ParleyServer {
 			b.min(min);
 		}
 		list.add(b.build());
+	}
+
+	/** The group of settings a setting of the node belongs to: who the server is, how fast clients may go, and the channels and names they take */
+	private static String nodeSection(String name) {
+		switch (name) {
+		case IrcNode.PROPERTY_REGISTRATION_TIMEOUT:
+		case IrcNode.PROPERTY_PING_INTERVAL:
+		case IrcNode.PROPERTY_PING_TIMEOUT:
+		case IrcNode.PROPERTY_FLOOD_PENALTY:
+		case IrcNode.PROPERTY_FLOOD_LIMIT:
+		case IrcNode.PROPERTY_MAX_SEND_QUEUE:
+			return "Flood and timing";
+		case IrcNode.PROPERTY_NICK_LENGTH:
+		case IrcNode.PROPERTY_MAX_CHANNELS:
+		case IrcNode.PROPERTY_WHOWAS_SIZE:
+		case IrcNode.PROPERTY_NICK_DELAY:
+		case IrcNode.PROPERTY_CHANNEL_DELAY:
+		case IrcNode.PROPERTY_SAFE_LOOK_AHEAD:
+		case IrcNode.PROPERTY_REOP_DELAY:
+		case IrcNode.PROPERTY_RESERVATION_LIMIT:
+			return "Channels and nicknames";
+		default:
+			return "Identity";
+		}
 	}
 
 	/** the settings of the node this server serves: they are the ones the node's settings file may hold (see IrcNode.KNOWN_SETTINGS) */
