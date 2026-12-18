@@ -471,7 +471,7 @@ public class IrcServer extends ParleyServer {
 		node(ret, IrcNode.PROPERTY_NETWORK, SettingType.TEXT, "Network name",
 				"The name of the IRC network this server is part of, sent to clients. Empty: none.", null, false, null);
 		node(ret, IrcNode.PROPERTY_MOTD, SettingType.FILE_PATH, "Message of the day",
-				"The file with the message clients are shown when they connect. Relative to this server's data store. Empty: none.", null, false, null);
+				"The file with the message clients are shown when they connect. Plain text, one line of the message for each line of the file, kept inside this server's data store (a relative path) so whoever writes the message can change it without the administrator; a change is picked up within a few seconds, with no restart. Empty: none.", null, false, null);
 		node(ret, IrcNode.PROPERTY_ADMIN_LOCATION_1, SettingType.TEXT, "Admin location 1",
 				"The first line ADMIN answers with, usually where the server is.", null, true, null);
 		node(ret, IrcNode.PROPERTY_ADMIN_LOCATION_2, SettingType.TEXT, "Admin location 2",

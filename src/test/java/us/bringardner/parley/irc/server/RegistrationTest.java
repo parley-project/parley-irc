@@ -376,6 +376,35 @@ class RegistrationTest extends ServerTestBase {
 		assertEquals(List.of("In the store"), s.getNode().getMotd());
 	}
 
+	/** Decision (Dec 18 2026, T229): whoever writes the message may change, make or remove the file while the server runs */
+	@Test
+	void theMotdIsReadAgainWhenItsFileChangesWithoutARestart(@TempDir Path dir) throws IOException {
+		FileSource root = folder(dir);
+		FileSource store = root.getChild("node");
+		assertTrue(store.mkdirs());
+		write(store.getChild(IrcNode.SETTINGS_FILE), "name=irc.example.net\nmotd=motd.txt\n");
+		IrcServer s = startIn(store, new Properties());
+		java.time.Clock clock = new java.time.Clock() {
+			private volatile long millis = 1_000_000_000_000L;
+			@Override public java.time.ZoneId getZone() { return java.time.ZoneId.of("UTC"); }
+			@Override public java.time.Clock withZone(java.time.ZoneId zone) { return this; }
+			@Override public java.time.Instant instant() { return java.time.Instant.ofEpochMilli(millis += 3000); }
+			@Override public long millis() { return millis += 3000; }
+		};
+		s.getNode().setClock(clock);
+		// no file yet: none
+		assertEquals(null, s.getNode().getMotd());
+		// made later
+		write(store.getChild("motd.txt"), "First\n");
+		assertEquals(List.of("First"), s.getNode().getMotd());
+		// changed
+		write(store.getChild("motd.txt"), "Second one\nand more\n");
+		assertEquals(List.of("Second one", "and more"), s.getNode().getMotd());
+		// removed
+		assertTrue(store.getChild("motd.txt").delete());
+		assertEquals(null, s.getNode().getMotd());
+	}
+
 	@Test
 	void motdFileSourceUrlIsUsedAsItIs(@TempDir Path dir) throws IOException {
 		FileSource root = folder(dir);

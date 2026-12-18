@@ -771,9 +771,50 @@ public class IrcNode extends BaseObject {
 
 	// ------------------------------------------------------------------ MOTD
 
-	/** @return the message of the day's lines (at most 80 characters each), or null if there is none */
+	/** How often the message of the day's file is looked at to see if it changed: at most this often, however many clients ask */
+	static final long MOTD_CHECK_NANOS = 2_000_000_000L;
+
+	/** what the file was like when it was last read: when it changed and its size, or {@code none} when there is no file */
+	private volatile String motdStamp = "";
+	private volatile long motdChecked;
+
+	/**
+	 * @return the message of the day's lines (at most 80 characters each), or null if there is none. The file may be
+	 *         changed or made or removed while the server runs by someone who is not its administrator, so it is read
+	 *         again when it has changed.
+	 */
 	public List<String> getMotd() {
+		long now = nanos();
+		if( now - motdChecked >= MOTD_CHECK_NANOS ) {
+			synchronized (this) {
+				if( now - motdChecked >= MOTD_CHECK_NANOS ) {
+					motdChecked = now;
+					try {
+						if( !motdStamp().equals(motdStamp) ) {
+							motd = readMotd();
+						}
+					} catch (IOException e) {
+						// the one that was read before stays; the stamp is kept so this is said once for each change
+						logWarn("The MOTD can't be read, the old one is kept: "+e);
+						try {
+							motdStamp = motdStamp();
+						} catch (IOException again) {
+							// still can't be looked at: tried again at the next check
+						}
+					}
+				}
+			}
+		}
 		return motd;
+	}
+
+	private String motdStamp() throws IOException {
+		String path = getProperty(PROPERTY_MOTD);
+		if( path == null || path.trim().isEmpty() ) {
+			return "none";
+		}
+		FileSource file = nodeFile(path.trim());
+		return file.exists() ? file.lastModified()+":"+file.length() : "none";
 	}
 
 	/**
@@ -785,6 +826,7 @@ public class IrcNode extends BaseObject {
 	}
 
 	private List<String> readMotd() throws IOException {
+		motdStamp = motdStamp();
 		String path = getProperty(PROPERTY_MOTD);
 		if( path == null || path.trim().isEmpty() ) {
 			return null;
