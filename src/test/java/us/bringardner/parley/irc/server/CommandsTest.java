@@ -108,11 +108,11 @@ class CommandsTest extends ServerTestBase {
 		IrcServer s = start(nodeSettings());
 		TestClient c = register(s, "tony");
 		c.send("MOTD");
-		c.readCommand("422");
+		c.readCommand("376");
 		c.send("MOTD irc.example.net");
-		c.readCommand("422");
+		c.readCommand("376");
 		c.send("MOTD *.example.net");
-		c.readCommand("422");
+		c.readCommand("376");
 		c.send("MOTD other.example.org");
 		c.readCommand("402");
 	}

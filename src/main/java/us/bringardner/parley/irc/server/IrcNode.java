@@ -68,7 +68,7 @@ import us.bringardner.parley.irc.protocol.Prefix;
  * <li>{@code description}: for LINKS and WHOIS (default: the name)</li>
  * <li>{@code network}: the network's name, sent as NETWORK in 005 (default: none)</li>
  * <li>{@code motd}: the message of the day's file: a path inside the DataStore, or a
- *     {@code filesource:} URL used as it is. None: 422 ERR_NOMOTD</li>
+ *     {@code filesource:} URL used as it is. None: an empty message of the day (375 and 376, never an error)</li>
  * <li>{@code nickLength}: the longest nickname (default 9, RFC 2812)</li>
  * <li>{@code registrationTimeout}: how long a connection has to register (default 60s)</li>
  * <li>{@code pingInterval}: quiet time before the server sends PING (default 2m)</li>
@@ -833,7 +833,7 @@ public class IrcNode extends BaseObject {
 		}
 		FileSource file = nodeFile(path.trim());
 		if( !file.exists() ) {
-			logWarn("The MOTD file "+file.getAbsolutePath()+" doesn't exist; 422 ERR_NOMOTD is sent instead");
+			logWarn("The MOTD file "+file.getAbsolutePath()+" doesn't exist; clients are sent an empty message of the day");
 			return null;
 		}
 		byte[] data;

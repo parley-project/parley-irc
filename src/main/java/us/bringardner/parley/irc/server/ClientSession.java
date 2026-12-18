@@ -738,8 +738,9 @@ public class ClientSession {
 	private void sendMotd() {
 		List<String> lines = node.getMotd();
 		if( lines == null ) {
-			numeric(Numeric.ERR_NOMOTD, "MOTD File is missing");
-			return;
+			// no message of the day is an empty one, not an error: a client is never shown 422, and it still gets the 376 that
+			// ends the welcome
+			lines = java.util.Collections.emptyList();
 		}
 		numeric(Numeric.RPL_MOTDSTART, "- "+node.getName()+" Message of the day - ");
 		for (String line : lines) {

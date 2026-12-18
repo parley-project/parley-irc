@@ -228,7 +228,7 @@ class ChannelsTest extends ServerTestBase {
 		TestClient c = connect(s);
 		c.send("NICK alice");
 		c.send("USER alice 0 * :A");
-		List<IrcMessage> welcome = c.readUntil(m -> m.is("422"));
+		List<IrcMessage> welcome = c.readUntil(m -> m.is("376"));
 		assertTrue(welcome.stream().anyMatch(m -> m.is("005") && m.getParams().contains("CHANLIMIT=#&:2")), welcome.toString());
 		join(c, "#a");
 		join(c, "#b");

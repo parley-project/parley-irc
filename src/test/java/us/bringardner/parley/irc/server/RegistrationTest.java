@@ -71,8 +71,10 @@ class RegistrationTest extends ServerTestBase {
 		assertEquals("are supported by this server", isupport.getLastParam());
 		assertTrue(got.stream().anyMatch(m -> m.is("251") && m.getLastParam().startsWith("There are 1 users")));
 		assertTrue(got.stream().anyMatch(m -> m.is("255")));
-		// no MOTD file
-		assertTrue(got.stream().anyMatch(m -> m.is("422")));
+		// no MOTD file: an empty message of the day, never an error (T230)
+		assertTrue(got.stream().anyMatch(m -> m.is("375")));
+		assertTrue(got.stream().anyMatch(m -> m.is("376")));
+		assertFalse(got.stream().anyMatch(m -> m.is("422")), "a client is never sent an error for no message of the day");
 		// mode bit 3 (8) is +i
 		IrcMessage mode = got.get(got.size()-1);
 		assertEquals("tony", mode.getParam(0));
@@ -88,7 +90,7 @@ class RegistrationTest extends ServerTestBase {
 		c.send("NICK tony");
 		IrcMessage welcome = c.readCommand("001");
 		assertEquals("tony", welcome.getParam(0));
-		c.readCommand("422");
+		c.readCommand("376");
 		c.send("MODE tony");
 		IrcMessage modes = c.readCommand("221");
 		assertEquals("+", modes.getParam(1));
@@ -292,7 +294,7 @@ class RegistrationTest extends ServerTestBase {
 		TestClient c = connect(s);
 		c.send("NICK tony");
 		c.send("USER tb 0 * :Tony");
-		List<IrcMessage> got = c.readUntil(m -> m.is("422"));
+		List<IrcMessage> got = c.readUntil(m -> m.is("376"));
 		assertFalse(got.stream().anyMatch(m -> m.is("005")), got.toString());
 	}
 
