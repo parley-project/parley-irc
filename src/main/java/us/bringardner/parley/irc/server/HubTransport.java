@@ -147,6 +147,11 @@ final class HubTransport implements IrcTransport {
 		return login;
 	}
 
+	@Override
+	public boolean isTlsRequiredButMissing() {
+		return login != null && login.isRequireTls() && !connection.isSecure();
+	}
+
 	/** @return true if the session's deadline is due (it is cleared; the session sets the next) */
 	boolean isSessionDue(long now) {
 		synchronized (lock) {

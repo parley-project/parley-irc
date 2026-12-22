@@ -450,6 +450,10 @@ public class ClientSession {
 			}
 		} else {
 			OperatorCommands.Login login = operators.login(name, given, IrcNode.PERMISSION_LINK, "SERVER");
+			if( login == OperatorCommands.Login.TLS_REQUIRED ) {
+				closeLink("TLS is required to link");
+				return;
+			}
 			if( login != OperatorCommands.Login.ALLOWED ) {
 				closeLink(login == OperatorCommands.Login.WRONG ? "Access denied (password mismatch)" : "Access denied (no permission to link)");
 				return;
@@ -511,6 +515,8 @@ public class ClientSession {
 		if( login != OperatorCommands.Login.ALLOWED ) {
 			if( login == OperatorCommands.Login.WRONG ) {
 				numeric(Numeric.ERR_PASSWDMISMATCH, "Password incorrect");
+			} else if( login == OperatorCommands.Login.TLS_REQUIRED ) {
+				numeric(Numeric.ERR_NOSERVICEHOST, "TLS is required to log in");
 			} else {
 				numeric(Numeric.ERR_NOSERVICEHOST, "No service host");
 			}
@@ -619,6 +625,12 @@ public class ClientSession {
 	// Register once both NICK and USER have come
 	private void tryRegister() throws IOException {
 		if( user != null || nick == null || userName == null ) {
+			return;
+		}
+		if( server.isPasswordRequired() && connection.isTlsRequiredButMissing() ) {
+			// the server's password is a login too: it is not taken on a connection that isn't protected
+			numeric(Numeric.ERR_PASSWDMISMATCH, "TLS is required to log in");
+			closeLink("TLS is required");
 			return;
 		}
 		if( !server.checkPassword(password) ) {

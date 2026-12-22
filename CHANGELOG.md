@@ -2,6 +2,10 @@
 
 ## parley-irc 2.0.0 (unreleased)
 
+### Changed (2026-12-22: Require TLS is honored)
+
+- **With `requireTls` on, no password is taken on a connection that isn't using TLS:** `OPER` (491), `SERVICE` (492), a server linking in (`ERROR`) and the server's own password (464). It is the setting of the port the client came in on. Clients that log in to nothing register as before. Needs the parley-net that has `IProcessor.isRequireTls()`.
+
 ### Changed (2026-12-16: an installed server starts without anyone preparing the host)
 
 - The `dataStore` setting is described for `IrcServer` by `AbstractNetServer`, like for every server, so an application can show and set it. The data store is still required.

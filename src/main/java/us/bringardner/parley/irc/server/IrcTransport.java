@@ -55,4 +55,7 @@ interface IrcTransport {
 
 	/** @return the connection's login state: OPER and SERVICE log in on it, a wrong PASS is refused on it; null for a connection this server dialed */
 	LoginSession getLogin();
+
+	/** @return true if a password must be refused here: the client's port requires TLS and the connection has none */
+	boolean isTlsRequiredButMissing();
 }

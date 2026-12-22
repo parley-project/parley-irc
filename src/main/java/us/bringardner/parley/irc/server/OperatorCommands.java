@@ -72,7 +72,9 @@ class OperatorCommands {
 		/** The registry refused the name or password (the framework counted a failure) */
 		WRONG,
 		/** Anything else: no such permission, or a registry that couldn't answer */
-		DENIED
+		DENIED,
+		/** The port requires TLS and the connection has none: the password was not checked */
+		TLS_REQUIRED
 	}
 
 	/**
@@ -94,6 +96,9 @@ class OperatorCommands {
 		if( c == null ) {
 			// a connection this server dialed has no login: nobody logs in on it
 			return Login.DENIED;
+		}
+		if( session.getConnection().isTlsRequiredButMissing() ) {
+			return Login.TLS_REQUIRED;
 		}
 		PasswordCredential credential = new PasswordCredential(name, password.toCharArray(), c.getRequester());
 		Login ret = Login.DENIED;
@@ -141,6 +146,8 @@ class OperatorCommands {
 			}
 		} else if( login == Login.WRONG ) {
 			numeric(Numeric.ERR_PASSWDMISMATCH, "Password incorrect");
+		} else if( login == Login.TLS_REQUIRED ) {
+			numeric(Numeric.ERR_NOOPERHOST, "TLS is required to log in");
 		} else {
 			numeric(Numeric.ERR_NOOPERHOST, "No O-lines for your host");
 		}
