@@ -145,11 +145,7 @@ public class IrcServer extends ParleyServer {
 		setName(prefix);
 		// not setPort: the port setting is read when the server starts, after its settings file
 		setDefaultPort(defaultPort);
-		setProcessorFactory((connection, session) -> {
-			IrcHubDecoder decoder = new IrcHubDecoder();
-			connection.setDecoder(decoder);
-			return new HubClientProcessor(new ClientSession(this), connection, session, decoder);
-		});
+		setProcessorFactory(() -> new HubClientProcessor(new ClientSession(this)));
 	}
 
 	/**

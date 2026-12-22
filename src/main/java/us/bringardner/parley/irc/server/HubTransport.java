@@ -28,7 +28,7 @@ import us.bringardner.parley.core.hub.HubConnection;
 import us.bringardner.parley.io.compress.Compression;
 import us.bringardner.parley.io.compress.StreamEncoder;
 import us.bringardner.parley.net.server.LoginSession;
-import us.bringardner.parley.net.server.ParleySession;
+import us.bringardner.parley.net.server.AbstractEventProcessor;
 
 /**
  * An {@link IrcTransport} on a connection the hub made. The hub has one deadline, but a session has two timers, so this
@@ -38,7 +38,7 @@ import us.bringardner.parley.net.server.ParleySession;
 final class HubTransport implements IrcTransport {
 
 	private final HubConnection connection;
-	private final ParleySession login;
+	private final AbstractEventProcessor login;
 	private final IrcHubDecoder decoder;
 	// What is written from the start of compression is compressed; the lock keeps the order of what is written
 	private final Object writeLock = new Object();
@@ -49,7 +49,7 @@ final class HubTransport implements IrcTransport {
 	private long idleCheckDue;
 
 	/** @param login the connection's login state; null for a connection this server dialed, on which nobody logs in */
-	HubTransport(HubConnection connection, ParleySession login, IrcHubDecoder decoder) {
+	HubTransport(HubConnection connection, AbstractEventProcessor login, IrcHubDecoder decoder) {
 		this.connection = connection;
 		this.login = login;
 		this.decoder = decoder;

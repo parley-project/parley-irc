@@ -23,18 +23,21 @@ import java.util.concurrent.CompletableFuture;
 
 import us.bringardner.parley.irc.protocol.IrcHubDecoder;
 import us.bringardner.parley.core.hub.HubConnection;
-import us.bringardner.parley.core.hub.HubProcessor;
-import us.bringardner.parley.net.server.ParleySession;
+import us.bringardner.parley.net.IConnection;
+import us.bringardner.parley.net.server.AbstractEventProcessor;
 
 /**
  * A client or link the hub gave the server: passes the hub's events to a {@link ClientSession}, and does what the hub
  * doesn't, the flood control by messages. A message that has to wait is kept (one at a time: reading is paused until it goes).
  */
-final class HubClientProcessor implements HubProcessor {
+final class HubClientProcessor extends AbstractEventProcessor {
+
+	private static final long serialVersionUID = 1L;
 
 	private final ClientSession session;
-	private final HubTransport transport;
-	private final IrcHubDecoder decoder;
+	// for a connection that came in on a listener, both are made when the server gives the connection
+	private HubTransport transport;
+	private IrcHubDecoder decoder;
 	// the messages not handled yet, the first being the one the throttle made wait; touched only by the hub's events, which never overlap
 	private final java.util.ArrayDeque<ByteBuffer> waiting = new java.util.ArrayDeque<ByteBuffer>();
 
@@ -44,12 +47,18 @@ final class HubClientProcessor implements HubProcessor {
 	private final boolean awaitFirstMessage;
 
 	/** The processor of a client or link that came in on a listener */
-	HubClientProcessor(ClientSession session, HubConnection connection, ParleySession login, IrcHubDecoder decoder) {
+	HubClientProcessor(ClientSession session) {
 		this.session = session;
-		this.decoder = decoder;
-		this.transport = new HubTransport(connection, login, decoder);
 		this.dialed = null;
 		this.awaitFirstMessage = false;
+	}
+
+	@Override
+	public void setConnection(IConnection connection) {
+		super.setConnection(connection);
+		decoder = new IrcHubDecoder();
+		getHubConnection().setDecoder(decoder);
+		transport = new HubTransport(getHubConnection(), this, decoder);
 	}
 
 	/**
