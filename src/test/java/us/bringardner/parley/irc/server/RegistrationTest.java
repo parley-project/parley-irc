@@ -38,12 +38,14 @@ import java.util.Properties;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.Tag;
 
 import us.bringardner.parley.files.FileSource;
 import us.bringardner.parley.files.FileSourceFactory;
 import us.bringardner.parley.irc.protocol.IrcMessage;
 
 /** Registration (RFC 2812 section 3.1) and the welcome replies */
+@Tag("smoke")
 class RegistrationTest extends ServerTestBase {
 
 	@Test
