@@ -53,15 +53,17 @@ import us.bringardner.parley.net.client.UpstreamHealth;
  * The links this server dials (decision D76, RFC 2813 section 5.3, RFC 2812 section 3.4.7). The servers it
  * may dial are settings of the IRC server, each by the name of the server it links to:
  * <ul>
- * <li>{@code <prefix>.links}: either records, {@code name=irc2.example,host=...,port=...,secure=...,password=...,autoConnect=...;name=...}
- * (see {@link us.bringardner.parley.core.setting.Records}; the fields are the ones below without the {@code link.<name>.}), or the older
- * form: the names, separated by commas, with the settings below for each</li>
- * <li>{@code <prefix>.link.<name>.host}: where to connect (required)</li>
- * <li>{@code <prefix>.link.<name>.port}: the port (default 6667, or 6697 with TLS)</li>
- * <li>{@code <prefix>.link.<name>.secure}: true for TLS from the first byte (RFC 7194; default false)</li>
- * <li>{@code <prefix>.link.<name>.password}: where the password for PASS is kept, a credential reference
+ * <li>{@code <prefix>.links}: one record for each server, {@code name=irc2.example,host=...;name=irc3.example,host=...}
+ * (see {@link us.bringardner.parley.core.setting.Records}). The fields of a record:
+ * <ul>
+ * <li>{@code name}: the server's name (required)</li>
+ * <li>{@code host}: where to connect (required)</li>
+ * <li>{@code port}: the port (default 6667, or 6697 with TLS)</li>
+ * <li>{@code secure}: true for TLS from the first byte (RFC 7194; default false)</li>
+ * <li>{@code password}: where the password for PASS is kept, a credential reference
  * such as {@code @keychain:...}; never the password itself</li>
- * <li>{@code <prefix>.link.<name>.autoConnect}: true to dial at start and again after the link ends (default false)</li>
+ * <li>{@code autoConnect}: true to dial at start and again after the link ends (default false)</li>
+ * </ul></li>
  * <li>{@code <prefix>.linkRetry}: seconds before an automatic dial is tried again (default 30)</li>
  * <li>{@code <prefix>.linkRetryMax}: the longest wait (default 600 seconds): each failure in a row doubles the wait, from
  * linkRetry up to this, and a link that comes up ends it (decision D105; parley-net's {@link UpstreamHealth})</li>
@@ -98,6 +100,9 @@ final class LinkDialer implements Closeable {
 
 	/** Seconds, the longest wait between automatic dials unless linkRetryMax says otherwise */
 	static final long DEFAULT_RETRY_MAX = 600;
+	/** What is said about links that aren't records, the earlier list of names included */
+	static final String NOT_RECORDS = "it must be records, name=<server>,host=<host> with ; between servers."
+			+" A list of names with link.<name>.host and the like is no longer used";
 
 	private final IrcServer server;
 	private final Map<String, Target> targets = new LinkedHashMap<String, Target>();
@@ -126,7 +131,10 @@ final class LinkDialer implements Closeable {
 		UpstreamHealth.SimplePolicy policy = new UpstreamHealth.SimplePolicy().setMaxTries(0).setMinHoldOff(retryMillis).setMaxHoldOff(retryMax);
 		String list = server.setting(IrcServer.PROPERTY_LINKS, null);
 		boolean auto = false;
-		if( list != null && Records.isRecords(list) ) {
+		if( list != null && !Records.isRecords(list) ) {
+			throw new IOException(server.propertyName(IrcServer.PROPERTY_LINKS)+" is "+list+": "+NOT_RECORDS);
+		}
+		if( list != null ) {
 			// links as records: name=irc2.example,host=...,port=...,secure=...,password=...,autoConnect=...
 			List<Map<String, String>> records;
 			try {
@@ -137,16 +145,6 @@ final class LinkDialer implements Closeable {
 			for (Map<String, String> r : records) {
 				auto |= addTarget(r.get("name"), server.propertyName(IrcServer.PROPERTY_LINKS)+" record "+r.get("name")+" ",
 						r.get("host"), r.get("port"), r.get("secure"), r.get("password"), r.get("autoConnect"), policy);
-			}
-		} else if( list != null ) {
-			for (String name : list.split(",")) {
-				name = name.trim();
-				if( name.isEmpty() ) {
-					continue;
-				}
-				String p = server.propertyName("link."+name+".");
-				auto |= addTarget(name, p, server.getProperty(p+"host"), server.getProperty(p+"port"), server.getProperty(p+"secure"),
-						server.getProperty(p+"password"), server.getProperty(p+"autoConnect"), policy);
 			}
 		}
 		timer = auto ? Executors.newSingleThreadScheduledExecutor(run -> {

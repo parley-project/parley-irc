@@ -567,13 +567,8 @@ public class IrcServer extends ParleyServer {
 			} catch (IllegalArgumentException e) {
 				// the descriptor has already said what is wrong with the form
 			}
-		} else if( links != null ) {
-			for (String name : links.split(",")) {
-				name = name.trim();
-				if( !name.isEmpty() && !us.bringardner.parley.irc.protocol.IrcSyntax.isServerName(name) ) {
-					ret.add(new SettingProblem(propertyName(PROPERTY_LINKS), name+" is not a server name"));
-				}
-			}
+		} else if( links != null && !links.trim().isEmpty() ) {
+			ret.add(new SettingProblem(propertyName(PROPERTY_LINKS), LinkDialer.NOT_RECORDS));
 		}
 		return ret;
 	}

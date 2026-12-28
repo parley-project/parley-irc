@@ -2,6 +2,11 @@
 
 ## parley-irc 2.0.0 (unreleased)
 
+### Changed (2026-12-28: links are records only)
+
+- `links` is one record for each server (`name=irc2.example,host=10.0.0.2;name=...`). The list of names with
+  `link.<name>.host`, `port`, `secure`, `password` and `autoConnect` is gone; a server configured that way does not start.
+
 ### Changed (2026-12-22: Require TLS is honored)
 
 - Tests call `loadSettings` before they start a server that is given settings.

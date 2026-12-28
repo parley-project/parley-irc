@@ -13,5 +13,4 @@ prefix parley.irc
 <server>.linkRetry
 <server>.linkRetryMax
 <server>.linkCompression
-<server>.link.**
 <server>.node.**

@@ -3,8 +3,10 @@ package us.bringardner.parley.irc.server;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -77,13 +79,13 @@ class IrcSettingsDescribedTest {
 		Map<String, String> m = new HashMap<String, String>();
 		m.put(server.propertyName(IrcServer.PROPERTY_NUMERIC_005), "bounce");
 		m.put(server.propertyName(IrcServer.PROPERTY_LINK_RETRY), "45");
-		m.put(server.propertyName(IrcServer.PROPERTY_LINKS), "irc2.example, irc3.example");
+		m.put(server.propertyName(IrcServer.PROPERTY_LINKS), "name=irc2.example,host=a;name=irc3.example,host=b");
 		m.put(server.propertyName(IrcServer.PROPERTY_LINK_COMPRESSION), "true");
 		assertTrue(server.validateSettings(m).isEmpty());
 		server.applySettings(m);
 		assertEquals("bounce", server.setting(IrcServer.PROPERTY_NUMERIC_005, "isupport"));
 		assertEquals("45", server.setting(IrcServer.PROPERTY_LINK_RETRY, "30"));
-		assertEquals("irc2.example, irc3.example", server.setting(IrcServer.PROPERTY_LINKS, null));
+		assertEquals("name=irc2.example,host=a;name=irc3.example,host=b", server.setting(IrcServer.PROPERTY_LINKS, null));
 		assertEquals("true", server.setting(IrcServer.PROPERTY_LINK_COMPRESSION, "false"));
 		assertEquals("bounce", describe(IrcServer.PROPERTY_NUMERIC_005).currentValue());
 	}
@@ -99,9 +101,8 @@ class IrcSettingsDescribedTest {
 		assertEquals(1, check(IrcServer.PROPERTY_PASSWORD, "hunter2").size());
 		assertTrue(check(IrcServer.PROPERTY_PASSWORD, "@env:IRC_PASSWORD").isEmpty());
 		assertTrue(check(IrcServer.PROPERTY_PASSWORD, "").isEmpty());
-		// the links are server names
-		assertEquals(1, check(IrcServer.PROPERTY_LINKS, "good.example,not a name").size());
-		assertTrue(check(IrcServer.PROPERTY_LINKS, "irc2.example").isEmpty());
+		// the links are records: a list of names is not used any more
+		assertEquals(1, check(IrcServer.PROPERTY_LINKS, "irc2.example").size());
 		assertTrue(check(IrcServer.PROPERTY_LINKS, "").isEmpty());
 	}
 
@@ -146,24 +147,13 @@ class IrcSettingsDescribedTest {
 	}
 
 	@Test
-	void theOlderListOfNamesWithLinkSettingsIsStillRead() throws Exception {
+	void theOlderListOfNamesIsRefusedAndSaysWhatToWrite() {
 		System.setProperty("parley.irc.links", "old.example");
-		System.setProperty("parley.irc.link.old.example.host", "10.1.1.1");
-		System.setProperty("parley.irc.link.old.example.port", "7001");
 		try {
-			LinkDialer dialer = new LinkDialer(new IrcServer(IrcServer.PROPERTY_PREFIX, 0));
-			try {
-				assertEquals(List.of("old.example"), dialer.names());
-				assertEquals(7001, dialer.find("old.example").port);
-			} finally {
-				dialer.close();
-			}
-			assertTrue(check(IrcServer.PROPERTY_LINKS, "old.example,other.example").isEmpty());
-			assertEquals(1, check(IrcServer.PROPERTY_LINKS, "old.example,not a name").size());
+			IOException e = assertThrows(IOException.class, () -> new LinkDialer(new IrcServer(IrcServer.PROPERTY_PREFIX, 0)).close());
+			assertTrue(e.getMessage().contains("name=<server>,host=<host>"), e.getMessage());
 		} finally {
 			System.clearProperty("parley.irc.links");
-			System.clearProperty("parley.irc.link.old.example.host");
-			System.clearProperty("parley.irc.link.old.example.port");
 		}
 	}
 }

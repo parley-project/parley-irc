@@ -106,16 +106,10 @@ class Stage3DialTest extends ServerTestBase {
 		}
 		IrcServer b = start(new IrcNode(bNode), bSettings);
 		String p = A_PREFIX+".";
-		String link = p+"link."+B_NAME+".";
-		System.setProperty(p+"links", B_NAME);
-		System.setProperty(link+"host", tls ? "localhost" : "127.0.0.1");
-		System.setProperty(link+"secure", Boolean.toString(tls));
-		System.setProperty(link+"port", Integer.toString(b.getLocalPort()));
-		System.setProperty(link+"password", "@file:"+secret(dir, passwordA));
-		System.setProperty(link+"autoConnect", Boolean.toString(auto));
+		System.setProperty(p+"links", "name="+B_NAME+",host="+(tls ? "localhost" : "127.0.0.1")+",secure="+tls
+				+",port="+b.getLocalPort()+",password=@file:"+secret(dir, passwordA)+",autoConnect="+auto);
 		System.setProperty(p+"linkRetry", "1");
-		for (String n : new String[] { "links", "link."+B_NAME+".host", "link."+B_NAME+".secure", "link."+B_NAME+".port", "link."+B_NAME+".password",
-				"link."+B_NAME+".autoConnect", "linkRetry" }) {
+		for (String n : new String[] { "links", "linkRetry" }) {
 			setHere.add(p+n);
 		}
 		Properties settings = aNode;
@@ -293,10 +287,9 @@ class Stage3DialTest extends ServerTestBase {
 	@Test
 	void aLinkRetryMaxThatIsNotANumberStopsTheServer(@TempDir Path dir) throws IOException {
 		String p = A_PREFIX+".";
-		System.setProperty(p+"links", "x.example.net");
-		System.setProperty(p+"link.x.example.net.host", "127.0.0.1");
+		System.setProperty(p+"links", "name=x.example.net,host=127.0.0.1");
 		System.setProperty(p+"linkRetryMax", "soon");
-		for (String n : new String[] { "links", "link.x.example.net.host", "linkRetryMax" }) {
+		for (String n : new String[] { "links", "linkRetryMax" }) {
 			setHere.add(p+n);
 		}
 		IrcServer a = new IrcServer(A_PREFIX, 0);
@@ -310,14 +303,15 @@ class Stage3DialTest extends ServerTestBase {
 	@Test
 	void badSettingsStopTheServer(@TempDir Path dir) throws IOException {
 		String p = A_PREFIX+".";
-		System.setProperty(p+"links", "x.example.net");
+		// a link with no host
+		System.setProperty(p+"links", "name=x.example.net");
 		setHere.add(p+"links");
 		IrcServer a = new IrcServer(A_PREFIX, 0);
 		a.setUserRegistry(registry());
 		a.setNode(new IrcNode(nodeSettings()));
 		servers.add(a);
 		IOException e = org.junit.jupiter.api.Assertions.assertThrows(IOException.class, () -> a.startAndWait(5000));
-		assertNotNull(e);
+		assertTrue(e.getMessage().contains("no host"), e.getMessage());
 	}
 
 	private static boolean compressed(IrcServer s) {

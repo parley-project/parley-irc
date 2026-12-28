@@ -231,15 +231,11 @@ class NgircdInteropTest extends ServerTestBase {
 			settings.setProperty("parley.irc.linkCompression", "true");
 		}
 		if( dial ) {
-			String p = "parley.irc.link."+HUB_NAME+".";
 			Path secret = dir.resolve("link.secret");
 			Files.write(secret, (PASSWORD+"\n").getBytes(StandardCharsets.UTF_8));
 			Files.setPosixFilePermissions(secret, PosixFilePermissions.fromString("rw-------"));
-			settings.setProperty("parley.irc.links", HUB_NAME);
-			settings.setProperty(p+"host", dialTls ? "localhost" : "127.0.0.1");
-			settings.setProperty(p+"port", Integer.toString(dialPort != 0 ? dialPort : ngPort));
-			settings.setProperty(p+"secure", Boolean.toString(dialTls));
-			settings.setProperty(p+"password", "@file:"+secret);
+			settings.setProperty("parley.irc.links", "name="+HUB_NAME+",host="+(dialTls ? "localhost" : "127.0.0.1")
+					+",port="+(dialPort != 0 ? dialPort : ngPort)+",secure="+dialTls+",password=@file:"+secret);
 		}
 		// ngIRCd's PASS has the option P: the server it links to must have the protections (RFC 2813 section 5.3.1.2)
 		Properties node = nodeSettings();
