@@ -271,7 +271,7 @@ class RegistrationTest extends ServerTestBase {
 	void plainPasswordStopsTheStart() {
 		Properties serverSettings = new Properties();
 		serverSettings.setProperty("parley.irc.password", "s3cret");
-		IOException e = assertThrows(IOException.class, () -> start(new IrcNode(nodeSettings()), serverSettings));
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> start(new IrcNode(nodeSettings()), serverSettings));
 		assertTrue(e.getMessage().contains("parley.irc.password"), e.getMessage());
 		assertFalse(e.getMessage().contains("s3cret"), e.getMessage());
 	}
@@ -304,7 +304,7 @@ class RegistrationTest extends ServerTestBase {
 	void badNumeric005() {
 		Properties serverSettings = new Properties();
 		serverSettings.setProperty("parley.irc.numeric005", "both");
-		IOException e = assertThrows(IOException.class, () -> start(new IrcNode(nodeSettings()), serverSettings));
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> start(new IrcNode(nodeSettings()), serverSettings));
 		assertTrue(e.getMessage().contains("numeric005"), e.getMessage());
 	}
 

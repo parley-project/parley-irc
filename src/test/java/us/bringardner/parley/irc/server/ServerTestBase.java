@@ -126,6 +126,7 @@ abstract class ServerTestBase {
 			s.setNode(node);
 		}
 		servers.add(s);
+		s.loadSettings();
 		s.startAndWait(5000);
 		return s;
 	}
