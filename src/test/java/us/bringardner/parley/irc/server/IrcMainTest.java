@@ -163,7 +163,6 @@ class IrcMainTest extends ServerTestBase {
 			assertEquals(port, s.getLocalPort());
 		} finally {
 			// what a settings file holds is kept for every later server: forget it
-			us.bringardner.parley.core.BaseObject.clearSettings();
 		}
 	}
 }
